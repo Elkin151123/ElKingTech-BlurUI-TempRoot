@@ -23,6 +23,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -117,7 +118,7 @@ public class MainActivity extends Activity {
         topRow.addView(langBtn);
 
         TextView title = new TextView(this);
-        title.setText("ElKing BlurUI  v1.0.1");
+        title.setText("ElKing BlurUI  v1.0.2");
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -225,6 +226,40 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(previewBtn, pbLp);
+
+        // 5.5 Reset to Defaults Button
+        TextView resetBtn = new TextView(this);
+        resetBtn.setText(t("RESTABLECER PREDETERMINADOS", "RESET TO DEFAULTS"));
+        resetBtn.setTextColor(0xFFFF8A80);
+        resetBtn.setTextSize(13f);
+        resetBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
+        resetBtn.setBackground(pillBtnBg(0x28FF5252, 0x88FF5252));
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rbLp.topMargin = dp(10);
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs.edit()
+                        .putBoolean(BlurPrefs.KEY_ENABLED, true)
+                        .putBoolean(BlurPrefs.KEY_UNLOCK_API, true)
+                        .putBoolean(BlurPrefs.KEY_RENDER_EFFECT_BLUR, true)
+                        .putBoolean(BlurPrefs.KEY_DIALOG_BLUR, true)
+                        .putBoolean(BlurPrefs.KEY_WINDOW_BG_BLUR, false)
+                        .putBoolean(BlurPrefs.KEY_GLASS_TINT, true)
+                        .putInt(BlurPrefs.KEY_BLUR_RADIUS, 32)
+                        .putFloat(BlurPrefs.KEY_DIM_AMOUNT, 0.32f)
+                        .putBoolean(BlurPrefs.KEY_LANG_ES, isEs)
+                        .apply();
+                Toast.makeText(MainActivity.this,
+                        t("Valores predeterminados restablecidos", "Defaults restored"),
+                        Toast.LENGTH_SHORT).show();
+                recreate();
+            }
+        });
+        root.addView(resetBtn, rbLp);
 
         TextView tip = new TextView(this);
         tip.setText(t("Sin permiso 'su' requerido. Si actualizas desde v1.0.0, desinstala v1.0.0 antes o activa System UI + tus apps en el Scope.",
