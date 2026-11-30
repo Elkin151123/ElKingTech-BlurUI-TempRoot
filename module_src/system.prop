@@ -1,0 +1,12 @@
+# Firma de marca ElKing Tech Solutions (solo en memoria RAM durante root temporal)
+ro.elkingtech.brand=ElKing Tech Solutions
+ro.elkingtech.author=ELKIN
+ro.elkingtech.slogan=Rey absoluto del sistema de tu equipo
+ro.elkingtech.module.version=1.0.0
+
+# Desenfoque nativo de ventanas y fluidez SurfaceFlinger (RAM-Only, sin persist.* ni ro.product.*)
+ro.surface_flinger.supports_background_blur=1
+ro.sf.blurs_are_expensive=0
+ro.launcher.blur.appLaunch=1
+debug.sf.latch_unsignaled=1
+debug.sf.enable_gl_backpressure=1
