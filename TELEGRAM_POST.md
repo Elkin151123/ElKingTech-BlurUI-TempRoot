@@ -1,38 +1,38 @@
-# Publicaciones para Telegram — `[ElKing Tech] Blur & UI Smoothness` (ES / EN)
+# Publicaciones para Telegram — `[ElKing Tech] ElKing BlurUI (LSPosed)` (ES / EN)
 
 ---
 
 ## Publicación 1 — Descripción + Link al Repo (Adjuntar capturas aquí)
 
 ```text
-👑 [ElKing Tech] Blur & UI Smoothness v1.0.0 (Temp Root Safe) 👑
+👑 [ElKing Tech] ElKing BlurUI v1.0.0 (LSPosed Per-App) 👑
 Rey absoluto del sistema de tu equipo.
-🛡️ Nivel de Riesgo / Risk Level: 🟡 Bajo (100% RAM-Only • Sin tocar /system)
+🛡️ Nivel de Riesgo / Risk Level: 🟢 Cero Bootloop (LSPosed Scope por App)
 
 [🇪🇸 ESPAÑOL]
-✨ ¡Activa el desenfoque nativo de ventanas (Background Blur) y mejora la fluidez de SurfaceFlinger sin modificar tu sistema real!
+✨ ¡Desbloquea el desenfoque Liquid Glass por aplicación en Android 12–16 sin tocar /system ni arriesgar tu arranque!
 
 🔹 ¿Qué hace?
-• Habilita ro.surface_flinger.supports_background_blur y ajusta blurs_are_expensive=0 en RAM.
-• Mejora la suavidad de animaciones y transiciones (latch_unsignaled + backpressure).
-• Incluye botón de acción (▶) en KernelSU para activar/desactivar el blur con 1 toque.
-• Seguro para tu equipo: NO toca /system, NO usa ro.product.* (cámara intacta), NO escribe persist.* ni fuerza Vulkan.
+• Desbloquea isCrossWindowBlurEnabled() dentro de las apps que elijas.
+• Aplica efecto Liquid Glass (FLAG_BLUR_BEHIND + radio y dim ajustables) en diálogos y ventanas emergentes.
+• Vista previa en vivo dentro de la app y cero permiso 'su' requerido (funciona directo vía XSharedPreferences).
+• 0% riesgo de bootloop: NO requiere marcar Sistema Android en el Scope.
 
-🔗 Repositorio GitHub y código fuente:
+🔗 Repositorio GitHub y APK:
 https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 [🇬🇧 ENGLISH]
-✨ Enable native window-level Background Blur and smoother SurfaceFlinger frame pacing without touching real system partitions!
+✨ Unlock Liquid Glass window blur per app on Android 12–16 without touching /system or risking a bootloop!
 
-🔹 Key Features:
-• Enables ro.surface_flinger.supports_background_blur and sets blurs_are_expensive=0 in RAM.
-• Improves transition smoothness (latch_unsignaled + backpressure).
-• Includes a 1-tap KernelSU Action button (▶) to toggle Blur ON/OFF anytime.
-• Safe by design: zero /system edits, zero ro.product.* spoofing (camera untouched), zero persist.* writes, and no forced Vulkan renderer.
+🔹 Features:
+• Unlocks isCrossWindowBlurEnabled() inside your chosen apps.
+• Applies Liquid Glass blur (FLAG_BLUR_BEHIND + tunable radius & dim) to dialogs and popups.
+• Live in-app blur preview and zero 'su' permission required (works via XSharedPreferences).
+• 0% bootloop risk: does NOT require checking Android System in Scope.
 
-🔗 GitHub Repository & Source:
+🔗 GitHub Repository & APK:
 https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
 
 👇 Guía de instalación abajo / Installation guide below 👇
@@ -45,29 +45,25 @@ https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
 
 ```text
 📘 GUÍA DE INSTALACIÓN / INSTALLATION GUIDE
-👑 [ElKing Tech] Blur & UI Smoothness v1.0.0
+👑 ElKing BlurUI v1.0.0 (LSPosed / Vector)
 
 [🇪🇸 ESPAÑOL]
-1️⃣ Descarga ElKingTech-BlurUI-TempRoot_v1.0.0.zip (desde este canal o Releases en GitHub).
-2️⃣ Instala desde tu gestor (KernelSU / BakaSU / SukiSU / Magisk) → Módulos → Instalar desde almacenamiento.
-3️⃣ Haz un Soft Reboot (deja desactivado Autorun en tu primera prueba, sobre todo en MediaTek).
-4️⃣ Entra a Ajustes → Opciones de Desarrollador y activa "Permitir desenfoques a nivel de ventana".
-5️⃣ Opcional: usa el botón ▶ del módulo para alternar Blur ON/OFF.
-
-🔎 Verificar en Termux (su):
-getprop | grep -E "elkingtech|blur"
+1️⃣ Requisito: Tener activos ReZygisk (o ZygiskNext) + LSPosed / Vector.
+2️⃣ Instala ElKingBlurUI_v1.0.0.apk (desde este canal o Releases en GitHub).
+3️⃣ Abre LSPosed / Vector → Módulos → activa ElKing BlurUI.
+4️⃣ En Scope marca SOLO las apps donde quieras el efecto (Launcher, Ajustes, Telegram, WhatsApp). ❌ No marques Sistema Android.
+5️⃣ Cierra y vuelve a abrir esas apps (o haz Soft Reboot).
+6️⃣ Abre ElKing BlurUI para ajustar el radio y probar el efecto en vivo.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 [🇬🇧 ENGLISH]
-1️⃣ Download ElKingTech-BlurUI-TempRoot_v1.0.0.zip (from this channel or GitHub Releases).
-2️⃣ Flash via Root Manager (KernelSU / BakaSU / SukiSU / Magisk) → Modules → Install from storage.
-3️⃣ Perform a Soft Reboot (keep Autorun OFF on first test, especially on MediaTek devices).
-4️⃣ Open Settings → Developer Options and enable "Allow window-level blurs".
-5️⃣ Optional: tap the module Action button (▶) to toggle Blur ON/OFF anytime.
+1️⃣ Prerequisite: Active ReZygisk (or ZygiskNext) + LSPosed / Vector.
+2️⃣ Install ElKingBlurUI_v1.0.0.apk (from this channel or GitHub Releases).
+3️⃣ Open LSPosed / Vector → Modules → enable ElKing BlurUI.
+4️⃣ In Scope, select ONLY the target user apps (Launcher, Settings, Telegram, WhatsApp). ❌ Do NOT check Android System.
+5️⃣ Force-stop and reopen those apps (or Soft Reboot).
+6️⃣ Open ElKing BlurUI to tune blur radius and test the live preview.
 
-🔎 Verify in Termux (su):
-getprop | grep -E "elkingtech|blur"
-
-📢 @ElKingTechSolutions — #softreboot #rescate
+📢 @ElKingTechSolutions — #softreboot #logs
 ```

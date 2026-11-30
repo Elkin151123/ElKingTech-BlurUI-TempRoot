@@ -1,5 +1,8 @@
-# Build artifacts (attach generated ZIPs directly to GitHub Releases)
+*.apk
 *.zip
-*.log
+*.jks
+*.keystore
+*.idsig
+build/
 .DS_Store
 Thumbs.db

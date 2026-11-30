@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ElKing BlurUI</string>
+    <string name="xposed_desc">Desenfoque Liquid Glass y desbloqueo de Cross-Window Blur por aplicación (Android 12–16) — ElKing Tech Solutions</string>
+</resources>

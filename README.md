@@ -1,13 +1,13 @@
 <div align="center">
   <img src="./assets/elkingtech_logo.jpg" alt="ElKing Tech Solutions Logo" width="480" />
 
-  # [ElKing Tech] Blur & UI Smoothness — Temp Root Safe
+  # [ElKing Tech] ElKing BlurUI — LSPosed Per-App Edition
 
   **Rey absoluto del sistema de tu equipo.**
 
   [![Version](https://img.shields.io/badge/Version-v1.0.0-00E5FF?style=for-the-badge)](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases)
-  [![Mode](https://img.shields.io/badge/100%25%20RAM--Only-Zero%20%2Fsystem%20Edits-D4AF37?style=for-the-badge)](#)
-  [![Risk](https://img.shields.io/badge/Riesgo-Bajo-FFC107?style=for-the-badge)](#)
+  [![Framework](https://img.shields.io/badge/LSPosed%20%2F%20Vector-API%2093%2B-D4AF37?style=for-the-badge)](#)
+  [![Risk](https://img.shields.io/badge/Riesgo-Cero%20Bootloop-00E676?style=for-the-badge)](#)
   [![Telegram](https://img.shields.io/badge/Telegram-ElKingTechSolutions-26A5E4?style=for-the-badge&logo=telegram)](https://t.me/ElKingTechSolutions)
 
   *Desarrollado por **Elkin Wilson Alejandro Dominguez (ELKIN)** — Santa Elena, Ecuador*
@@ -19,57 +19,43 @@
 
 ## 🇪🇸 Español
 
-Módulo **100% en RAM y no destructivo** desarrollado por **ElKing Tech Solutions** para habilitar el **desenfoque nativo de ventanas (*Background Blur*)** y mejorar la fluidez visual de **SurfaceFlinger** en dispositivos Android 12–16 con **Root Temporal** (**DirtyFrag / DFRoot**, **KernelSU / Next**, **BakaSU**, **SukiSU**, **APatch** y **Magisk**).
+**ElKing BlurUI** es una aplicación y módulo **LSPosed / Xposed** desarrollado por **ElKing Tech Solutions** para Android 12–16 (API 31+), diseñado para habilitar el efecto **Liquid Glass (desenfoque detrás de diálogos/ventanas)** y desbloquear la API `isCrossWindowBlurEnabled()` **por aplicación** sin riesgo de *bootloop* y **sin requerir permiso `su` en KernelSU**.
 
-### Propiedades aplicadas en RAM (Sin cambios permanentes)
-* `ro.surface_flinger.supports_background_blur=1` — Habilita la composición de desenfoque en ventanas/paneles.
-* `ro.sf.blurs_are_expensive=0` — Indica a SurfaceFlinger que no degrade el desenfoque.
-* `ro.launcher.blur.appLaunch=1` — Activa el desenfoque al abrir/cerrar apps cuando el launcher lo soporta.
-* `debug.sf.latch_unsignaled=1` y `debug.sf.enable_gl_backpressure=1` — Mejoran la suavidad de fotogramas en transiciones.
-
-> **Seguridad ante todo:** Este módulo **no** toca `/system`, **no** modifica `ro.product.*` (cámara intacta), **no** escribe `persist.*` en disco y **no** fuerza `skiavk` (Vulkan), evitando cuelgues en GPUs MediaTek. Un reinicio completo sin root temporal limpia todas las propiedades de la RAM.
+### ¿Por qué es 0% Bootloop y ideal para Root Temporal?
+* **Scope por aplicación (sin `System Framework`):** No marca ni modifica `android` (`System Framework`) por defecto. Solo actúa dentro de las apps de usuario que tú selecciones (Launcher, Ajustes, Telegram, WhatsApp, etc.). Si una app fallara, solo se cierra esa app — nunca el teléfono.
+* **Sin necesidad de `su`:** Usa `XSharedPreferences` (`MODE_WORLD_READABLE`) directamente a través de **LSPosed / Vector**, sin pedir permiso Superuser en KernelSU/BakaSU/SukiSU.
+* **Vista previa en vivo:** Incluye botón **"Probar Efecto Liquid Glass"** dentro de la app para comprobar al instante cómo renderiza tu equipo con el radio y opacidad elegidos.
+* **Cero cambios en `/system` o `ro.product.*`:** Totalmente reversible al desactivar el módulo o reiniciar sin root temporal.
 
 ### Guía de Instalación
-1. Descarga `ElKingTech-BlurUI-TempRoot_v1.0.0.zip` desde [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
-2. Instala desde tu gestor → **Módulos** → **Instalar desde almacenamiento**.
-3. Realiza un **Soft Reboot** (deja **desactivado** *Start at Boot / Autorun* en tu primera prueba, especialmente en equipos MediaTek / Tecno / Infinix).
-4. Entra a **Ajustes → Sistema → Opciones de Desarrollador** y activa **Permitir desenfoques a nivel de ventana** (*Allow window-level blurs*).
-5. Puedes usar el botón de acción (**▶**) en la tarjeta del módulo dentro de KernelSU para alternar el desenfoque **ON / OFF** al instante.
-
-> **Nota para MediaTek:** Si tu dispositivo inicia normal pero los paneles siguen sólidos, significa que el controlador gráfico de tu ROM no incluye el pipeline de blur en hardware. Si notas lag o inestabilidad, un reinicio completo forzado limpia la RAM al instante.
-
-### Verificar en Termux / ADB (`su`)
-```sh
-getprop | grep -E "elkingtech|blur"
-```
+1. Asegúrate de tener activos **ReZygisk** (o `ZygiskNext`) + **LSPosed / Vector**.
+2. Descarga e instala **`ElKingBlurUI_v1.0.0.apk`** desde [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
+3. Abre **LSPosed / Vector** → **Módulos** → activa **`ElKing BlurUI`**.
+4. Marca **únicamente las aplicaciones** donde quieras aplicar el desenfoque (ej. tu Launcher, Ajustes, Telegram, WhatsApp). ❌ *No marques `Sistema Android` (`android`).*
+5. Fuerza el cierre de esas apps y vuelve a abrirlas (o haz *Soft Reboot*).
+6. Abre **ElKing BlurUI**, ajusta el radio (`10–64 px`) y oscurecimiento, y usa **"Probar Efecto Liquid Glass"** para verificarlo.
+   > **Tip:** Si el blur nativo aparece apagado en la tarjeta de estado, activa **Permitir desenfoques a nivel de ventana** (*Allow window-level blurs*) en *Opciones de Desarrollador*.
 
 ---
 
 ## 🇬🇧 English
 
-A **100% RAM-only, non-destructive** module by **ElKing Tech Solutions** that enables native **window-level background blur** and **SurfaceFlinger UI smoothness** on Android 12–16 devices using **Temporary Root** (**DirtyFrag / DFRoot**, **KernelSU / Next**, **BakaSU**, **SukiSU**, **APatch**, and **Magisk**).
+**ElKing BlurUI** is an **LSPosed / Xposed** app and module developed by **ElKing Tech Solutions** for Android 12–16 (API 31+), bringing **Liquid Glass dialog blur** and per-app `isCrossWindowBlurEnabled()` unlocking with **zero bootloop risk** and **zero `su` permission required**.
 
-### Runtime RAM Properties (Zero Permanent Edits)
-* `ro.surface_flinger.supports_background_blur=1` — Enables hardware window blur composition.
-* `ro.sf.blurs_are_expensive=0` — Prevents SurfaceFlinger from throttling blur quality.
-* `ro.launcher.blur.appLaunch=1` — Enables app-launch blur when supported by the launcher.
-* `debug.sf.latch_unsignaled=1` & `debug.sf.enable_gl_backpressure=1` — Improves transition frame pacing.
-
-> **Safety First:** This module does **not** touch `/system`, does **not** spoof `ro.product.*` (stock camera stays safe), does **not** write `persist.*` flags to disk, and avoids forcing `skiavk` on MediaTek GPUs. A normal full reboot without temp root wipes all changes cleanly.
+### Why is it 0% Bootloop & Temp-Root Friendly?
+* **Per-App Scope (No `System Framework`):** Does not select `android` (`System Framework`) by default. It runs strictly inside the user apps you pick (Launcher, Settings, Telegram, WhatsApp, etc.).
+* **No `su` needed:** Uses LSPosed/Vector `XSharedPreferences` (`MODE_WORLD_READABLE`) directly — no KernelSU Superuser toggle needed.
+* **Live In-App Preview:** Tap **"Preview Liquid Glass Blur"** right inside the app to test your radius and dim settings immediately.
+* **Zero `/system` or `ro.product.*` edits:** 100% reversible when disabled or upon rebooting without temp root.
 
 ### Installation Guide
-1. Download `ElKingTech-BlurUI-TempRoot_v1.0.0.zip` from [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
-2. Flash via your Root Manager → **Modules** → **Install from storage**.
-3. Perform a **Soft Reboot** (keep *Start at Boot / Autorun* **OFF** on your first test, especially on MediaTek / Tecno / Infinix devices).
-4. Go to **Settings → System → Developer Options** and toggle on **Allow window-level blurs**.
-5. Use the **Action button (▶)** inside KernelSU to toggle blur **ON / OFF** anytime.
-
-> **MediaTek Note:** If your device boots cleanly yet panels remain flat/opaque, your ROM's graphics blobs lack hardware blur support. If any UI lag occurs, a normal reboot restores stock immediately.
-
-### Verify in Termux / ADB (`su`)
-```sh
-getprop | grep -E "elkingtech|blur"
-```
+1. Ensure **ReZygisk** (or `ZygiskNext`) + **LSPosed / Vector** are active.
+2. Download and install **`ElKingBlurUI_v1.0.0.apk`** from [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
+3. Open **LSPosed / Vector** → **Modules** → enable **`ElKing BlurUI`**.
+4. Select **only the user apps** you want to blur (e.g. Launcher, Settings, Telegram, WhatsApp). ❌ *Do NOT check `Android System` (`android`).*
+5. Force-stop and reopen those apps (or perform a *Soft Reboot*).
+6. Open **ElKing BlurUI**, tune radius (`10–64 px`) and dim, and tap **"Preview Liquid Glass Blur"**.
+   > **Tip:** If system blur shows OFF in the status card, toggle on **Allow window-level blurs** in *Developer Options*.
 
 ---
 
