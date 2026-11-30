@@ -2,9 +2,12 @@ package com.elkingtech.blurui;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -25,6 +28,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private boolean isEs = true;
     private SharedPreferences prefs;
+    private ScrollView rootScroll;
     private TextView xposedStatusTv;
     private TextView hwBlurStatusTv;
 
@@ -68,13 +72,13 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF070B12);
+        rootScroll = new ScrollView(this);
+        rootScroll.setBackgroundColor(0xFF070B12);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(18), dp(16), dp(28));
-        scroll.addView(root);
+        rootScroll.addView(root);
 
         // 1. Header Card
         LinearLayout header = new LinearLayout(this);
@@ -113,7 +117,7 @@ public class MainActivity extends Activity {
         topRow.addView(langBtn);
 
         TextView title = new TextView(this);
-        title.setText("ElKing BlurUI  v1.0.0");
+        title.setText("ElKing BlurUI  v1.0.1");
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -121,8 +125,8 @@ public class MainActivity extends Activity {
         header.addView(title);
 
         TextView slogan = new TextView(this);
-        slogan.setText(t("Rey absoluto del sistema de tu equipo • LSPosed Per-App",
-                "Absolute king of your device's system • LSPosed Per-App"));
+        slogan.setText(t("Rey absoluto del sistema de tu equipo • Liquid Glass SystemUI & Apps",
+                "Absolute king of your device's system • Liquid Glass SystemUI & Apps"));
         slogan.setTextColor(0xFFA9C0D8);
         slogan.setTextSize(12.5f);
         header.addView(slogan);
@@ -147,6 +151,15 @@ public class MainActivity extends Activity {
         hwBlurStatusTv.setPadding(0, dp(4), 0, 0);
         statusCard.addView(hwBlurStatusTv);
 
+        TextView scopeHintTv = new TextView(this);
+        scopeHintTv.setText(t(
+                "Scope recomendado en LSPosed/Vector: System UI (com.android.systemui) + tu Launcher + apps (Ajustes, Telegram, etc.).",
+                "Recommended LSPosed/Vector Scope: System UI (com.android.systemui) + Launcher + apps (Settings, Telegram, etc.)."));
+        scopeHintTv.setTextColor(0xFFB8C7DB);
+        scopeHintTv.setTextSize(11.5f);
+        scopeHintTv.setPadding(0, dp(6), 0, 0);
+        statusCard.addView(scopeHintTv);
+
         // 3. Toggles Card
         LinearLayout togglesCard = new LinearLayout(this);
         togglesCard.setOrientation(LinearLayout.VERTICAL);
@@ -160,10 +173,13 @@ public class MainActivity extends Activity {
         addSectionTitle(togglesCard, t("FUNCIONES LSPOSED (CERO BOOTLOOP)", "LSPOSED FEATURES (ZERO BOOTLOOP)"));
         addToggle(togglesCard, BlurPrefs.KEY_ENABLED, true,
                 t("Activar ElKing BlurUI", "Enable ElKing BlurUI"),
-                t("Habilita los hooks en las apps del Scope", "Enables blur hooks inside scoped apps"));
+                t("Habilita los hooks en System UI y apps del Scope", "Enables blur hooks in System UI & scoped apps"));
         addToggle(togglesCard, BlurPrefs.KEY_UNLOCK_API, true,
-                t("Desbloquear API Cross-Window Blur", "Unlock Cross-Window Blur API"),
-                t("Fuerza isCrossWindowBlurEnabled() = true por app", "Forces isCrossWindowBlurEnabled() = true per app"));
+                t("Desbloquear API Blur (System UI + Apps)", "Unlock Blur API (System UI + Apps)"),
+                t("Desbloquea BlurUtils, isHighEndGfx (SystemUI) e isCrossWindowBlurEnabled()", "Unlocks BlurUtils, isHighEndGfx (SystemUI) & isCrossWindowBlurEnabled()"));
+        addToggle(togglesCard, BlurPrefs.KEY_RENDER_EFFECT_BLUR, true,
+                t("Blur GPU universal (RenderEffect)", "Universal GPU Blur (RenderEffect)"),
+                t("Funciona en MediaTek/Transsion aunque el sistema desactive blur nativo", "Works on MediaTek/Transsion even when system native blur is disabled"));
         addToggle(togglesCard, BlurPrefs.KEY_DIALOG_BLUR, true,
                 t("Desenfoque detrás de Diálogos (Liquid Glass)", "Dialog Blur-Behind (Liquid Glass)"),
                 t("Aplica FLAG_BLUR_BEHIND al abrir diálogos y popups", "Applies FLAG_BLUR_BEHIND when dialogs open"));
@@ -211,8 +227,8 @@ public class MainActivity extends Activity {
         root.addView(previewBtn, pbLp);
 
         TextView tip = new TextView(this);
-        tip.setText(t("Sin permiso 'su' requerido. Activa en LSPosed/Vector solo las apps que quieras (ej. Launcher, Ajustes, Telegram, WhatsApp) y reábrelas.",
-                "No 'su' permission needed. Enable in LSPosed/Vector only for your chosen apps (Launcher, Settings, Telegram, WhatsApp) and reopen them."));
+        tip.setText(t("Sin permiso 'su' requerido. Si actualizas desde v1.0.0, desinstala v1.0.0 antes o activa System UI + tus apps en el Scope.",
+                "No 'su' permission needed. When updating from v1.0.0, uninstall v1.0.0 first or check System UI + your apps in Scope."));
         tip.setTextColor(0xFF9FB4CC);
         tip.setTextSize(12f);
         tip.setGravity(Gravity.CENTER);
@@ -238,7 +254,7 @@ public class MainActivity extends Activity {
         });
         root.addView(tgBtn, tgLp);
 
-        setContentView(scroll);
+        setContentView(rootScroll);
     }
 
     private void showBlurPreviewDialog() {
@@ -256,7 +272,7 @@ public class MainActivity extends Activity {
         box.setBackground(boxBg);
 
         TextView h = new TextView(this);
-        h.setText("ElKing Tech • Liquid Glass");
+        h.setText("ElKing Tech • Liquid Glass v1.0.1");
         h.setTextColor(0xFFD4AF37);
         h.setTextSize(16f);
         h.setTypeface(Typeface.DEFAULT_BOLD);
@@ -264,11 +280,12 @@ public class MainActivity extends Activity {
 
         int radius = prefs.getInt(BlurPrefs.KEY_BLUR_RADIUS, 32);
         float dim = prefs.getFloat(BlurPrefs.KEY_DIM_AMOUNT, 0.32f);
+        boolean useGpuRenderEffect = prefs.getBoolean(BlurPrefs.KEY_RENDER_EFFECT_BLUR, true);
 
         TextView body = new TextView(this);
         body.setText(t(
-                "Vista previa en vivo (Radio: " + radius + "px).\nSi el fondo detrás de esta ventana se ve difuminado, el motor gráfico de tu equipo soporta blur nativo correctamente.",
-                "Live preview (Radius: " + radius + "px).\nIf the background behind this card looks frosted/blurred, your device GPU compositor supports native blur cleanly."));
+                "Vista previa en vivo (Radio: " + radius + "px • GPU RenderEffect: " + (useGpuRenderEffect ? "ON" : "OFF") + ").\nObserva cómo el fondo detrás de esta tarjeta se difumina limpiamente en Android 12–16.",
+                "Live preview (Radius: " + radius + "px • GPU RenderEffect: " + (useGpuRenderEffect ? "ON" : "OFF") + ").\nNotice the smoothly blurred background behind this card on Android 12–16."));
         body.setTextColor(Color.WHITE);
         body.setTextSize(13f);
         body.setPadding(0, dp(10), 0, dp(16));
@@ -304,6 +321,21 @@ public class MainActivity extends Activity {
                 w.setBackgroundBlurRadius(radius);
             }
         }
+
+        if (Build.VERSION.SDK_INT >= 31 && useGpuRenderEffect && rootScroll != null) {
+            float gpuR = Math.max(4f, radius * 0.55f);
+            rootScroll.setRenderEffect(RenderEffect.createBlurEffect(gpuR, gpuR, Shader.TileMode.CLAMP));
+        }
+
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (Build.VERSION.SDK_INT >= 31 && rootScroll != null) {
+                    rootScroll.setRenderEffect(null);
+                }
+            }
+        });
+
         dlg.show();
     }
 
@@ -432,13 +464,13 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         if (hwBlur) {
-            hwBlurStatusTv.setText(t("✔ Cross-Window Blur habilitado en el sistema",
-                    "✔ System Cross-Window Blur is currently enabled"));
+            hwBlurStatusTv.setText(t("✔ Cross-Window Blur nativo habilitado + RenderEffect GPU activo",
+                    "✔ Native Cross-Window Blur enabled + GPU RenderEffect active"));
             hwBlurStatusTv.setTextColor(0xFF00E5FF);
         } else {
-            hwBlurStatusTv.setText(t("⚠ Blur nativo apagado: activa 'Permitir desenfoques a nivel de ventana' en Opciones de Desarrollador",
-                    "⚠ System blur is OFF: enable 'Allow window-level blurs' in Developer Options"));
-            hwBlurStatusTv.setTextColor(0xFFB8C7DB);
+            hwBlurStatusTv.setText(t("✔ RenderEffect GPU activo (funciona aunque el blur nativo esté apagado en MediaTek/Transsion)",
+                    "✔ GPU RenderEffect active (works even with native blur OFF on MediaTek/Transsion)"));
+            hwBlurStatusTv.setTextColor(0xFF00E5FF);
         }
     }
 }

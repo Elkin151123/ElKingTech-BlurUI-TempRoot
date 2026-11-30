@@ -5,18 +5,18 @@
 ## Publicación 1 — Descripción + Link al Repo (Adjuntar capturas aquí)
 
 ```text
-👑 [ElKing Tech] ElKing BlurUI v1.0.0 (LSPosed Per-App) 👑
+👑 [ElKing Tech] ElKing BlurUI v1.0.1 (SystemUI & Per-App Blur) 👑
 Rey absoluto del sistema de tu equipo.
-🛡️ Nivel de Riesgo / Risk Level: 🟢 Cero Bootloop (LSPosed Scope por App)
+🛡️ Nivel de Riesgo / Risk Level: 🟢 Cero Bootloop (LSPosed • SystemUI + Apps)
 
 [🇪🇸 ESPAÑOL]
-✨ ¡Desbloquea el desenfoque Liquid Glass por aplicación en Android 12–16 sin tocar /system ni arriesgar tu arranque!
+✨ ¡Desenfoque Liquid Glass real en Android 12–16 incluso en teléfonos MediaTek/TranssionOS donde el blur nativo viene desactivado!
 
-🔹 ¿Qué hace?
-• Desbloquea isCrossWindowBlurEnabled() dentro de las apps que elijas.
-• Aplica efecto Liquid Glass (FLAG_BLUR_BEHIND + radio y dim ajustables) en diálogos y ventanas emergentes.
-• Vista previa en vivo dentro de la app y cero permiso 'su' requerido (funciona directo vía XSharedPreferences).
-• 0% riesgo de bootloop: NO requiere marcar Sistema Android en el Scope.
+🔹 Novedades v1.0.1:
+• Scope recomendado integrado (xposedscope): sugiere automáticamente System UI, XOSLauncher, HiLauncher, Launcher3 y Ajustes en Vector/LSPosed.
+• Nuevo motor GPU universal (RenderEffect) tras diálogos y popups: funciona aunque SurfaceFlinger apague el blur nativo.
+• Desbloquea BlurUtils.supportsBlursOnWindows(), blurRadiusOfRatio() e isHighEndGfx() dentro de System UI.
+• Sin permiso 'su' requerido y vista previa garantizada en vivo.
 
 🔗 Repositorio GitHub y APK:
 https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
@@ -24,13 +24,13 @@ https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 [🇬🇧 ENGLISH]
-✨ Unlock Liquid Glass window blur per app on Android 12–16 without touching /system or risking a bootloop!
+✨ Real Liquid Glass blur on Android 12–16 — works even on MediaTek/TranssionOS devices with native blur disabled!
 
-🔹 Features:
-• Unlocks isCrossWindowBlurEnabled() inside your chosen apps.
-• Applies Liquid Glass blur (FLAG_BLUR_BEHIND + tunable radius & dim) to dialogs and popups.
-• Live in-app blur preview and zero 'su' permission required (works via XSharedPreferences).
-• 0% bootloop risk: does NOT require checking Android System in Scope.
+🔹 What's New in v1.0.1:
+• Built-in recommended Scope (xposedscope): automatically suggests System UI, XOSLauncher, HiLauncher, Launcher3 & Settings in Vector/LSPosed.
+• New Universal GPU RenderEffect engine behind dialogs/popups — works even when SurfaceFlinger disables native blur.
+• Unlocks BlurUtils.supportsBlursOnWindows(), blurRadiusOfRatio() & isHighEndGfx() inside System UI.
+• Zero 'su' permission required + guaranteed live in-app preview.
 
 🔗 GitHub Repository & APK:
 https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
@@ -45,25 +45,23 @@ https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot
 
 ```text
 📘 GUÍA DE INSTALACIÓN / INSTALLATION GUIDE
-👑 ElKing BlurUI v1.0.0 (LSPosed / Vector)
+👑 ElKing BlurUI v1.0.1 (LSPosed / Vector)
 
 [🇪🇸 ESPAÑOL]
 1️⃣ Requisito: Tener activos ReZygisk (o ZygiskNext) + LSPosed / Vector.
-2️⃣ Instala ElKingBlurUI_v1.0.0.apk (desde este canal o Releases en GitHub).
-3️⃣ Abre LSPosed / Vector → Módulos → activa ElKing BlurUI.
-4️⃣ En Scope marca SOLO las apps donde quieras el efecto (Launcher, Ajustes, Telegram, WhatsApp). ❌ No marques Sistema Android.
-5️⃣ Cierra y vuelve a abrir esas apps (o haz Soft Reboot).
-6️⃣ Abre ElKing BlurUI para ajustar el radio y probar el efecto en vivo.
+2️⃣ Si tenías v1.0.0, desinstálala primero. Instala ElKingBlurUI_v1.0.1.apk (desde este canal o GitHub Releases).
+3️⃣ Toca la notificación de Vector/LSPosed (o entra a Módulos) → activa ElKing BlurUI con System UI + tu Launcher/apps en Scope. ❌ No marques Sistema Android.
+4️⃣ Reinicia las apps seleccionadas (o haz Soft Reboot para aplicar en System UI).
+5️⃣ Abre ElKing BlurUI y pulsa "Probar Efecto Liquid Glass".
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 [🇬🇧 ENGLISH]
 1️⃣ Prerequisite: Active ReZygisk (or ZygiskNext) + LSPosed / Vector.
-2️⃣ Install ElKingBlurUI_v1.0.0.apk (from this channel or GitHub Releases).
-3️⃣ Open LSPosed / Vector → Modules → enable ElKing BlurUI.
-4️⃣ In Scope, select ONLY the target user apps (Launcher, Settings, Telegram, WhatsApp). ❌ Do NOT check Android System.
-5️⃣ Force-stop and reopen those apps (or Soft Reboot).
-6️⃣ Open ElKing BlurUI to tune blur radius and test the live preview.
+2️⃣ Uninstall v1.0.0 first if upgrading, then install ElKingBlurUI_v1.0.1.apk.
+3️⃣ Tap the Vector/LSPosed notification (or open Modules) → enable ElKing BlurUI with System UI + your Launcher/apps in Scope. ❌ Do NOT check Android System.
+4️⃣ Reopen scoped apps (or Soft Reboot to apply inside System UI).
+5️⃣ Open ElKing BlurUI and tap "Preview Liquid Glass Blur".
 
 📢 @ElKingTechSolutions — #softreboot #logs
 ```

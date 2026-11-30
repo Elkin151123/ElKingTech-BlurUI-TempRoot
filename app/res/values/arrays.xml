@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposedscope">
+        <item>com.android.systemui</item>
+        <item>com.transsion.XOSLauncher</item>
+        <item>com.transsion.hilauncher</item>
+        <item>com.transsion.itel.launcher</item>
+        <item>com.transsion.launcher</item>
+        <item>com.android.launcher3</item>
+        <item>com.google.android.apps.nexuslauncher</item>
+        <item>com.android.settings</item>
+    </string-array>
+</resources>
