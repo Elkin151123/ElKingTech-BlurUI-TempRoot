@@ -28,6 +28,7 @@ import com.elkingtech.blurui.glass.LiquidGlassRenderer;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    private static final String APP_VERSION = "2.2.0-beta.1";
     private boolean isEs = true;
     private SharedPreferences prefs;
     private ScrollView rootScroll;
@@ -35,6 +36,10 @@ public class MainActivity extends Activity {
     private TextView hwBlurStatusTv;
     private LiquidGlassPreviewView previewView;
     private final TextView[] styleButtons = new TextView[3];
+    private LinearLayout updateCard;
+    private TextView updateTitleTv;
+    private TextView updateBodyTv;
+    private String pendingDownloadUrl;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,6 +50,7 @@ public class MainActivity extends Activity {
         refreshStatus();
         refreshStyleButtons();
         refreshLivePreview();
+        runUpdateCheck(false);
     }
 
     @Override
@@ -134,6 +140,18 @@ public class MainActivity extends Activity {
         brand.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(brand, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView betaBadge = new TextView(this);
+        betaBadge.setText("BETA");
+        betaBadge.setTextColor(0xFFD4AF37);
+        betaBadge.setTextSize(10.5f);
+        betaBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        betaBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
+        betaBadge.setBackground(pillBtnBg(0x22D4AF37, 0x88D4AF37));
+        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bbLp.rightMargin = dp(8);
+        topRow.addView(betaBadge, bbLp);
+
         TextView langBtn = new TextView(this);
         langBtn.setText(isEs ? "ES / EN" : "EN / ES");
         langBtn.setTextColor(0xFF00E5FF);
@@ -152,7 +170,7 @@ public class MainActivity extends Activity {
         topRow.addView(langBtn);
 
         TextView title = new TextView(this);
-        title.setText("ElKing BlurUI  v2.1.0");
+        title.setText("ElKing BlurUI  v" + APP_VERSION);
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -165,6 +183,47 @@ public class MainActivity extends Activity {
         slogan.setTextColor(0xFFA9C0D8);
         slogan.setTextSize(12.5f);
         header.addView(slogan);
+
+        // 1.5 Update Available Banner Card (shown when GitHub has a newer release)
+        updateCard = new LinearLayout(this);
+        updateCard.setOrientation(LinearLayout.VERTICAL);
+        updateCard.setBackground(cardBg(0x88D4AF37));
+        updateCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams ucLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ucLp.topMargin = dp(12);
+        updateCard.setVisibility(View.GONE);
+        root.addView(updateCard, ucLp);
+
+        updateTitleTv = new TextView(this);
+        updateTitleTv.setTextColor(0xFFD4AF37);
+        updateTitleTv.setTextSize(14f);
+        updateTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        updateCard.addView(updateTitleTv);
+
+        updateBodyTv = new TextView(this);
+        updateBodyTv.setTextColor(0xFFD8E4F0);
+        updateBodyTv.setTextSize(12f);
+        updateBodyTv.setPadding(0, dp(4), 0, dp(10));
+        updateCard.addView(updateBodyTv);
+
+        TextView downloadUpdBtn = new TextView(this);
+        downloadUpdBtn.setText(t("DESCARGAR ACTUALIZACIÓN", "DOWNLOAD UPDATE"));
+        downloadUpdBtn.setTextColor(0xFF070B12);
+        downloadUpdBtn.setTextSize(12.5f);
+        downloadUpdBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        downloadUpdBtn.setGravity(Gravity.CENTER);
+        downloadUpdBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        downloadUpdBtn.setBackground(pillBtnBg(0xFFD4AF37, 0xFFFFFFFF));
+        downloadUpdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (pendingDownloadUrl != null && !pendingDownloadUrl.isEmpty()) {
+                    openUrl(pendingDownloadUrl);
+                }
+            }
+        });
+        updateCard.addView(downloadUpdBtn);
 
         // 2. Status Card
         LinearLayout statusCard = new LinearLayout(this);
@@ -371,6 +430,47 @@ public class MainActivity extends Activity {
         tip.setPadding(dp(4), dp(10), dp(4), 0);
         root.addView(tip);
 
+        LinearLayout ghActionRow = new LinearLayout(this);
+        ghActionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams garLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        garLp.topMargin = dp(12);
+        root.addView(ghActionRow, garLp);
+
+        TextView checkUpdBtn = new TextView(this);
+        checkUpdBtn.setText(t("Buscar actualizaciones", "Check Updates"));
+        checkUpdBtn.setTextColor(0xFF00E5FF);
+        checkUpdBtn.setTextSize(12.5f);
+        checkUpdBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        checkUpdBtn.setGravity(Gravity.CENTER);
+        checkUpdBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
+        checkUpdBtn.setBackground(pillBtnBg(0x2200E5FF, 0x8800E5FF));
+        checkUpdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runUpdateCheck(true);
+            }
+        });
+        LinearLayout.LayoutParams cuLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        cuLp.rightMargin = dp(8);
+        ghActionRow.addView(checkUpdBtn, cuLp);
+
+        TextView bugBtn = new TextView(this);
+        bugBtn.setText(t("Reportar Bug", "Report Bug"));
+        bugBtn.setTextColor(0xFFD4AF37);
+        bugBtn.setTextSize(12.5f);
+        bugBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        bugBtn.setGravity(Gravity.CENTER);
+        bugBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
+        bugBtn.setBackground(pillBtnBg(0x22D4AF37, 0x88D4AF37));
+        bugBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openUrl(UpdateChecker.BUG_REPORT_URL);
+            }
+        });
+        ghActionRow.addView(bugBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
         TextView tgBtn = new TextView(this);
         tgBtn.setText(t("Canal Oficial Telegram (@ElKingTechSolutions)", "Official Telegram Channel (@ElKingTechSolutions)"));
         tgBtn.setTextColor(0xFFD4AF37);
@@ -381,16 +481,122 @@ public class MainActivity extends Activity {
         tgBtn.setBackground(pillBtnBg(0xFF151E2E, 0x88D4AF37));
         LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tgLp.topMargin = dp(12);
+        tgLp.topMargin = dp(10);
         tgBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ElKingTechSolutions")));
+                openUrl("https://t.me/ElKingTechSolutions");
             }
         });
         root.addView(tgBtn, tgLp);
 
         setContentView(rootScroll);
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable ignored) {}
+    }
+
+    private void runUpdateCheck(final boolean manual) {
+        if (manual) {
+            Toast.makeText(this,
+                    t("Buscando actualizaciones en GitHub...", "Checking GitHub for updates..."),
+                    Toast.LENGTH_SHORT).show();
+        }
+        UpdateChecker.check(this, APP_VERSION, new UpdateChecker.Callback() {
+            @Override
+            public void onResult(UpdateChecker.Result res) {
+                if (isFinishing() || isDestroyed() || res == null) return;
+                if (res.error != null) {
+                    if (manual) {
+                        Toast.makeText(MainActivity.this,
+                                t("Sin conexión o límite de GitHub (" + res.error + ")",
+                                        "Offline or GitHub rate limit (" + res.error + ")"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    return;
+                }
+                if (res.hasUpdate) {
+                    pendingDownloadUrl = res.downloadUrl;
+                    if (updateCard != null) {
+                        String kind = res.isPrerelease ? " (Beta)" : "";
+                        updateTitleTv.setText(t(
+                                "Nueva actualización disponible: " + res.latestTag + kind,
+                                "New update available: " + res.latestTag + kind));
+                        String notes = (res.changelog != null && !res.changelog.isEmpty())
+                                ? res.changelog
+                                : t("Toca abajo para descargar el APK más reciente desde GitHub.",
+                                        "Tap below to download the latest APK from GitHub.");
+                        updateBodyTv.setText(notes);
+                        updateCard.setVisibility(View.VISIBLE);
+                    }
+                    if (manual) {
+                        showUpdateDialog(res);
+                    }
+                } else if (manual) {
+                    Toast.makeText(MainActivity.this,
+                            t("Tienes la última versión (v" + APP_VERSION + ")",
+                                    "You are on the latest version (v" + APP_VERSION + ")"),
+                            Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+    }
+
+    private void showUpdateDialog(final UpdateChecker.Result res) {
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LiquidGlassRenderer.Config cfg = readCurrentConfig();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(20), dp(22), dp(20));
+        box.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, dp(24), true));
+
+        boolean frosted = (cfg.style == BlurPrefs.STYLE_FROSTED);
+        TextView h = new TextView(this);
+        h.setText(t("Actualización disponible • " + res.latestTag,
+                "Update available • " + res.latestTag));
+        h.setTextColor(frosted ? 0xFF07101E : 0xFFD4AF37);
+        h.setTextSize(16f);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(h);
+
+        TextView body = new TextView(this);
+        body.setText((res.changelog != null && !res.changelog.isEmpty())
+                ? res.changelog
+                : t("Hay una nueva versión disponible en GitHub Releases.",
+                        "A new release is available on GitHub Releases."));
+        body.setTextColor(frosted ? 0xFF0E1B2E : Color.WHITE);
+        body.setTextSize(13f);
+        body.setPadding(0, dp(10), 0, dp(16));
+        box.addView(body);
+
+        TextView dlBtn = new TextView(this);
+        dlBtn.setText(t("DESCARGAR APK", "DOWNLOAD APK"));
+        dlBtn.setTextColor(0xFF070B12);
+        dlBtn.setTextSize(13f);
+        dlBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        dlBtn.setGravity(Gravity.CENTER);
+        dlBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
+        dlBtn.setBackground(pillBtnBg(0xFF00E5FF, 0xFFFFFFFF));
+        dlBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+                openUrl(res.downloadUrl);
+            }
+        });
+        box.addView(dlBtn);
+
+        dlg.setContentView(box);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+        dlg.show();
     }
 
     private void showBlurPreviewDialog() {
@@ -405,7 +611,7 @@ public class MainActivity extends Activity {
 
         boolean frosted = (cfg.style == BlurPrefs.STYLE_FROSTED);
         TextView h = new TextView(this);
-        h.setText("ElKing Tech • Liquid Glass v2.1.0");
+        h.setText("ElKing Tech • Liquid Glass v" + APP_VERSION);
         h.setTextColor(frosted ? 0xFF07101E : 0xFFD4AF37);
         h.setTextSize(16f);
         h.setTypeface(Typeface.DEFAULT_BOLD);

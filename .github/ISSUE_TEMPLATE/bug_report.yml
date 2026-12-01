@@ -1,0 +1,56 @@
+name: "Bug Report / Reportar Bug (Beta)"
+description: "Reporta fallos visuales o de comportamiento en ElKing BlurUI / Report UI or hook bugs in ElKing BlurUI"
+title: "[Bug]: "
+labels: ["bug", "beta-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por probar la Beta pública de **ElKing BlurUI**. Completa estos datos para reproducir y corregir el fallo rápidamente.
+        *Thanks for testing the **ElKing BlurUI** public Beta. Please fill in these details so we can reproduce and fix the bug quickly.*
+
+  - type: input
+    id: module_version
+    attributes:
+      label: "Versión del Módulo / Module Version"
+      placeholder: "v2.2.0-beta.1"
+    validations:
+      required: true
+
+  - type: input
+    id: device_rom
+    attributes:
+      label: "Dispositivo y Android / Device Model & ROM"
+      placeholder: "Ej / e.g.: Infinix Note 50 Pro — XOS 16 / Android 16"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: root_manager
+    attributes:
+      label: "Root y Gestor LSPosed / Root & LSPosed Manager"
+      options:
+        - "ReZygisk + Vector"
+        - "Magisk + LSPosed"
+        - "KernelSU / APatch + LSPosed"
+        - "Otro / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Descripción del Bug y Pasos / Bug Description & Steps to Reproduce"
+      description: "Describe qué pasó, qué superficie falló (Control Center, Música, Modos, Volumen, Notificaciones, Studio) y cómo reproducirlo."
+      placeholder: "1. Abrí...\n2. Deslicé hacia...\n3. Ocurrió..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs_media
+    attributes:
+      label: "Capturas, Video o Logs de LSPosed / Screenshots, Video or Logs (Opcional)"
+      description: "Puedes arrastrar capturas de pantalla aquí o pegar líneas relevantes del log de Vector/LSPosed."
+      placeholder: "Opcional / Optional..."
+    validations:
+      required: false
