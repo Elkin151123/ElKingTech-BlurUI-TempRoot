@@ -73,22 +73,24 @@ try {
     $apkZip.Dispose()
 }
 
-Write-Host "[5/5] Alineando y firmando ElKingBlurUI_v1.0.2.apk..."
+Write-Host "[5/5] Alineando y firmando ElKingBlurUI_v1.0.3.apk..."
 $alignedApk = Join-Path $buildDir 'aligned.apk'
 & $zipalign -f 4 $baseApk $alignedApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$keystore = Join-Path $buildDir 'elkingtech.jks'
-$prevEap = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-& $keytool -genkeypair -keystore $keystore -storepass elkingtech123 -keypass elkingtech123 `
-    -alias elkingtech -keyalg RSA -keysize 2048 -validity 10000 `
-    -dname "CN=ElKing Tech Solutions, OU=Mobile, O=ElKing Tech Solutions, L=Santa Elena, C=EC" 2>&1 | Out-Null
-$ktExit = $LASTEXITCODE
-$ErrorActionPreference = $prevEap
-if ($ktExit -ne 0) { exit $ktExit }
+$keystore = Join-Path $env:USERPROFILE '.elkingtech_signing.jks'
+if (-not (Test-Path $keystore)) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $keytool -genkeypair -keystore $keystore -storepass elkingtech123 -keypass elkingtech123 `
+        -alias elkingtech -keyalg RSA -keysize 2048 -validity 10000 `
+        -dname "CN=ElKing Tech Solutions, OU=Mobile, O=ElKing Tech Solutions, L=Santa Elena, C=EC" 2>&1 | Out-Null
+    $ktExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($ktExit -ne 0) { exit $ktExit }
+}
 
-$outApk = Join-Path $root 'ElKingBlurUI_v1.0.2.apk'
+$outApk = Join-Path $root 'ElKingBlurUI_v1.0.3.apk'
 if (Test-Path $outApk) { Remove-Item $outApk -Force }
 & $apksigner sign --ks $keystore --ks-pass pass:elkingtech123 --ks-key-alias elkingtech --key-pass pass:elkingtech123 --out $outApk $alignedApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

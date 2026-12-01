@@ -2,6 +2,7 @@
 <resources>
     <string-array name="xposedscope">
         <item>com.android.systemui</item>
+        <item>com.transsion.launcher3</item>
         <item>com.transsion.XOSLauncher</item>
         <item>com.transsion.hilauncher</item>
         <item>com.transsion.itel.launcher</item>

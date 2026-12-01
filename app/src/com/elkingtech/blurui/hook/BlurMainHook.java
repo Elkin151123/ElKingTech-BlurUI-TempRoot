@@ -59,7 +59,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             prefs = null;
         }
         reloadPrefs(true);
-        Log.i(TAG, "Loaded v1.0.1 in " + pkg);
+        String loadMsg = "Loaded v1.0.3 in " + pkg;
+        Log.i(TAG, loadMsg);
+        XposedBridge.log("[" + TAG + "] " + loadMsg);
 
         ClassLoader cl = lpparam.classLoader;
         hookWindowManagerBlur(cl);
@@ -167,6 +169,29 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         }
                     });
                 } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+
+        // Transsion Android 16 SystemUI depth controller
+        try {
+            Class<?> depthCtrl = XposedHelpers.findClassIfExists("com.transsion.systemui.blur.TranDepthController", cl);
+            if (depthCtrl != null) {
+                XC_MethodHook trueHook = new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            reloadPrefs(false);
+                            if (enabled && unlockApi) {
+                                param.setResult(Boolean.TRUE);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                };
+                for (String m : new String[]{"canPanelDepth", "canUnionRenderEffect"}) {
+                    try {
+                        XposedBridge.hookAllMethods(depthCtrl, m, trueHook);
+                    } catch (Throwable ignored) {}
+                }
             }
         } catch (Throwable ignored) {}
 
