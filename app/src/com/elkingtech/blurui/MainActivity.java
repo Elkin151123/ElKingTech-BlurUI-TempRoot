@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
         topRow.addView(langBtn);
 
         TextView title = new TextView(this);
-        title.setText("ElKing BlurUI  v1.0.3");
+        title.setText("ElKing BlurUI  v1.0.4");
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -181,6 +181,9 @@ public class MainActivity extends Activity {
         addToggle(togglesCard, BlurPrefs.KEY_RENDER_EFFECT_BLUR, true,
                 t("Blur GPU universal (RenderEffect)", "Universal GPU Blur (RenderEffect)"),
                 t("Funciona en MediaTek/Transsion aunque el sistema desactive blur nativo", "Works on MediaTek/Transsion even when system native blur is disabled"));
+        addToggle(togglesCard, BlurPrefs.KEY_SYSTEMUI_GLASS, true,
+                t("Liquid Glass en Volumen y Centro de Control", "Liquid Glass on Volume & Control Center"),
+                t("Aplica brillo especular, borde cristal y blur dinámico en SystemUI", "Applies specular sheen, glass rim & dynamic blur in SystemUI"));
         addToggle(togglesCard, BlurPrefs.KEY_DIALOG_BLUR, true,
                 t("Desenfoque detrás de Diálogos (Liquid Glass)", "Dialog Blur-Behind (Liquid Glass)"),
                 t("Aplica FLAG_BLUR_BEHIND al abrir diálogos y popups", "Applies FLAG_BLUR_BEHIND when dialogs open"));
@@ -246,6 +249,7 @@ public class MainActivity extends Activity {
                         .putBoolean(BlurPrefs.KEY_ENABLED, true)
                         .putBoolean(BlurPrefs.KEY_UNLOCK_API, true)
                         .putBoolean(BlurPrefs.KEY_RENDER_EFFECT_BLUR, true)
+                        .putBoolean(BlurPrefs.KEY_SYSTEMUI_GLASS, true)
                         .putBoolean(BlurPrefs.KEY_DIALOG_BLUR, true)
                         .putBoolean(BlurPrefs.KEY_WINDOW_BG_BLUR, false)
                         .putBoolean(BlurPrefs.KEY_GLASS_TINT, true)

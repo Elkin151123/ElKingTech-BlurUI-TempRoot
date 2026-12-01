@@ -16,6 +16,7 @@ public final class BlurPrefs {
     public static final String KEY_BLUR_RADIUS = "blur_radius";
     public static final String KEY_DIM_AMOUNT = "dim_amount";
     public static final String KEY_RENDER_EFFECT_BLUR = "render_effect_blur";
+    public static final String KEY_SYSTEMUI_GLASS = "systemui_glass";
     public static final String KEY_LANG_ES = "lang_es";
 
     private BlurPrefs() {}

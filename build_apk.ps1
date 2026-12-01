@@ -73,7 +73,7 @@ try {
     $apkZip.Dispose()
 }
 
-Write-Host "[5/5] Alineando y firmando ElKingBlurUI_v1.0.3.apk..."
+Write-Host "[5/5] Alineando y firmando ElKingBlurUI_v1.0.4.apk..."
 $alignedApk = Join-Path $buildDir 'aligned.apk'
 & $zipalign -f 4 $baseApk $alignedApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -90,7 +90,7 @@ if (-not (Test-Path $keystore)) {
     if ($ktExit -ne 0) { exit $ktExit }
 }
 
-$outApk = Join-Path $root 'ElKingBlurUI_v1.0.3.apk'
+$outApk = Join-Path $root 'ElKingBlurUI_v1.0.4.apk'
 if (Test-Path $outApk) { Remove-Item $outApk -Force }
 & $apksigner sign --ks $keystore --ks-pass pass:elkingtech123 --ks-key-alias elkingtech --key-pass pass:elkingtech123 --out $outApk $alignedApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
