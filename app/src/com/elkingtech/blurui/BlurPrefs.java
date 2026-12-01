@@ -30,6 +30,7 @@ public final class BlurPrefs {
     public static final String KEY_QS_MEDIA_GLASS = "qs_media_glass";
     public static final String KEY_VOLUME_GLASS = "volume_glass";
     public static final String KEY_NOTIF_GLASS = "notif_glass";
+    public static final String KEY_IOS_MULTIPAGE_CC = "ios_multipage_cc";
 
     public static final int STYLE_LIQUID = 0;
     public static final int STYLE_FROSTED = 1;
@@ -60,6 +61,7 @@ public final class BlurPrefs {
                 .putBoolean(KEY_QS_MEDIA_GLASS, true)
                 .putBoolean(KEY_VOLUME_GLASS, true)
                 .putBoolean(KEY_NOTIF_GLASS, true)
+                .putBoolean(KEY_IOS_MULTIPAGE_CC, true)
                 .putInt(KEY_GLASS_STYLE, DEF_GLASS_STYLE)
                 .putInt(KEY_BLUR_RADIUS, DEF_BLUR_RADIUS)
                 .putInt(KEY_REFRACTION_PCT, DEF_REFRACTION)

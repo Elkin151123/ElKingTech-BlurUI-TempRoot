@@ -15,10 +15,13 @@ import android.os.Build;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
 import android.widget.Space;
 import com.elkingtech.blurui.BlurPrefs;
 import com.elkingtech.blurui.glass.LiquidGlassRenderer;
@@ -31,6 +34,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,6 +59,8 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     private volatile boolean qsMediaGlass = true;
     private volatile boolean volumeGlass = true;
     private volatile boolean notifGlass = true;
+    private volatile boolean iosMultiPageCc = true;
+    private volatile boolean langEs = true;
 
     private volatile int glassStyle = BlurPrefs.DEF_GLASS_STYLE;
     private volatile int blurRadius = BlurPrefs.DEF_BLUR_RADIUS;
@@ -72,6 +78,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
 
     private final ThreadLocal<Boolean> inNotifDraw = new ThreadLocal<>();
     private final ThreadLocal<Boolean> inMediaDraw = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> inVolumeSeekbarDraw = new ThreadLocal<>();
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
@@ -100,7 +107,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         final boolean isTranssionUi = isSystemUi && (XposedHelpers.findClassIfExists(
                 "com.transsion.systemui.blur.TranDepthController", cl) != null);
 
-        String loadMsg = "Loaded v2.0.0 in " + pkg + " (prefsReady=" + (prefs != null)
+        String loadMsg = "Loaded v2.1.0 in " + pkg + " (prefsReady=" + (prefs != null)
                 + ", transsion=" + isTranssionUi + ")";
         Log.i(TAG, loadMsg);
         XposedBridge.log("[" + TAG + "] " + loadMsg);
@@ -143,6 +150,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             qsMediaGlass = prefs.getBoolean(BlurPrefs.KEY_QS_MEDIA_GLASS, legacySysUi);
             volumeGlass = prefs.getBoolean(BlurPrefs.KEY_VOLUME_GLASS, legacySysUi);
             notifGlass = prefs.getBoolean(BlurPrefs.KEY_NOTIF_GLASS, legacySysUi);
+            iosMultiPageCc = prefs.getBoolean(BlurPrefs.KEY_IOS_MULTIPAGE_CC, true);
+            langEs = prefs.getBoolean(BlurPrefs.KEY_LANG_ES,
+                    "es".equalsIgnoreCase(Locale.getDefault().getLanguage()));
 
             glassStyle = clampInt(prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE), 0, 2);
             blurRadius = clampInt(prefs.getInt(BlurPrefs.KEY_BLUR_RADIUS, BlurPrefs.DEF_BLUR_RADIUS), 8, 64);
@@ -299,7 +309,49 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             }
         } catch (Throwable ignored) {}
 
-        // 2. Superficies del Centro de Control (Tiles, tarjetas grandes, plugin pills y media)
+        // 1b. Slider de Volumen flotante y expandido (TrSeekbar.onDraw: sigue 1:1 a EdgeDragHandler sin deformación)
+        try {
+            Class<?> trSeekCls = XposedHelpers.findClassIfExists(
+                    "com.transsion.systemui.widget.TrSeekbar", cl);
+            if (trSeekCls != null) {
+                XposedBridge.hookAllMethods(trSeekCls, "onDraw", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        inVolumeSeekbarDraw.set(Boolean.TRUE);
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            reloadPrefs(false);
+                            if (enabled && volumeGlass
+                                    && param.thisObject instanceof View
+                                    && param.args != null && param.args.length > 0
+                                    && param.args[0] instanceof Canvas) {
+                                View sb = (View) param.thisObject;
+                                Canvas canvas = (Canvas) param.args[0];
+                                int w = sb.getWidth();
+                                int h = sb.getHeight();
+                                if (w >= 16 && h >= 40) {
+                                    float tw = getFloatField(sb, "mCurrentTrackWidth", w);
+                                    if (tw < 12f || tw > w) tw = w;
+                                    float halfW = tw * 0.5f;
+                                    float cx = w * 0.5f;
+                                    RectF pill = new RectF(cx - halfW, 0f, cx + halfW, h);
+                                    LiquidGlassRenderer.drawGlassSurface(
+                                            canvas, pill, halfW, currentConfig(safeDensity(sb)), false);
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            inVolumeSeekbarDraw.set(Boolean.FALSE);
+                        }
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. Superficies del Centro de Control y TrSeekbar (Tiles, tarjetas, media y slider volumen)
         try {
             Class<?> liquidShadowCls = XposedHelpers.findClassIfExists(
                     "com.transsion.utils.LiquidGlassShadow", cl);
@@ -311,8 +363,12 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             reloadPrefs(false);
                             if (!enabled) return;
                             if (Boolean.TRUE.equals(inNotifDraw.get())) return;
-                            boolean isMedia = Boolean.TRUE.equals(inMediaDraw.get());
-                            if (isMedia ? !qsMediaGlass : !qsTilesGlass) return;
+                            if (Boolean.TRUE.equals(inVolumeSeekbarDraw.get())) {
+                                if (!volumeGlass) return;
+                            } else {
+                                boolean isMedia = Boolean.TRUE.equals(inMediaDraw.get());
+                                if (isMedia ? !qsMediaGlass : !qsTilesGlass) return;
+                            }
                             if (param.thisObject == null || param.args == null || param.args.length == 0
                                     || !(param.args[0] instanceof Canvas)) {
                                 return;
@@ -324,6 +380,11 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                 });
             }
         } catch (Throwable ignored) {}
+
+        // 2b. Centro de Control Multi-Página estilo iOS (Controles -> Música -> Modos)
+        if (isTranssionUi) {
+            hookIosMultiPageControlCenter(cl);
+        }
 
         // 3. Sliders verticales de Brillo y Volumen en Centro de Control (SeekLayout)
         try {
@@ -341,7 +402,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         } catch (Throwable ignored) {}
                     }
                 };
-                for (String m : new String[]{"onAttachedToWindow", "onLayout"}) {
+                for (String m : new String[]{"onAttachedToWindow", "onConfigurationChanged"}) {
                     try {
                         XposedBridge.hookAllMethods(seekCls, m, sliderHook);
                     } catch (Throwable ignored) {}
@@ -370,7 +431,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             reloadPrefs(false);
                             if (param.thisObject == null) return;
                             if (enabled && volumeGlass) {
-                                styleVolumeDialog(param.thisObject);
+                                styleVolumeDialog(param.thisObject, isTranssionUi);
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -382,6 +443,80 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                 }
             } catch (Throwable ignored) {}
         }
+    }
+
+    private void hookIosMultiPageControlCenter(ClassLoader cl) {
+        // 1. Gesto vertical al final del ScrollView del Centro de Control (Página 0 -> Música)
+        try {
+            XposedBridge.hookAllMethods(ScrollView.class, "dispatchTouchEvent", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!(param.thisObject instanceof ScrollView)) return;
+                        ScrollView sv = (ScrollView) param.thisObject;
+                        if (!(sv.getParent() instanceof View)) return;
+                        if (((View) sv.getParent()).getTag(IosControlCenterPager.TAG_PAGER_STATE) == null) return;
+                        if (param.args != null && param.args.length > 0 && param.args[0] instanceof MotionEvent) {
+                            IosControlCenterPager.handleScrollerTouch(sv, (MotionEvent) param.args[0]);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {}
+
+        // 1b. Evita que QCPanelView intercepte toques sobre la barra lateral o páginas Música/Modos
+        try {
+            Class<?> qcCls = XposedHelpers.findClassIfExists(
+                    "com.transsion.systemui.controlcenter.QCPanelView", cl);
+            if (qcCls != null) {
+                XposedBridge.hookAllMethods(qcCls, "onInterceptTouchEvent", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            if (!enabled || !iosMultiPageCc) return;
+                            if (param.args != null && param.args.length > 0
+                                    && param.args[0] instanceof MotionEvent
+                                    && IosControlCenterPager.shouldPreventPanelIntercept((MotionEvent) param.args[0])) {
+                                param.setResult(Boolean.FALSE);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. Panel expandido de 4 sliders de volumen (TrExtensionVolumeView)
+        try {
+            Class<?> extVolCls = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.volume.TrExtensionVolumeView", cl);
+            if (extVolCls != null) {
+                XC_MethodHook extHook = new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            reloadPrefs(false);
+                            if (!(param.thisObject instanceof View)) return;
+                            View ev = (View) param.thisObject;
+                            if (!enabled || !volumeGlass) {
+                                clearGlassForeground(ev);
+                                return;
+                            }
+                            float density = safeDensity(ev);
+                            LiquidGlassRenderer.Config cfg = currentConfig(density);
+                            float cornerPx = 28f * density;
+                            ev.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerPx, true));
+                            ev.setClipToOutline(true);
+                            applyGlassForeground(ev, cfg, cornerPx, false);
+                        } catch (Throwable ignored) {}
+                    }
+                };
+                for (String m : new String[]{"onAttachedToWindow", "onLayout"}) {
+                    try {
+                        XposedBridge.hookAllMethods(extVolCls, m, extHook);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void drawShadowGlassOverlay(Object shadowObj, Canvas canvas) {
@@ -412,7 +547,22 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         LiquidGlassRenderer.drawGlassSurface(canvas, targetRect, radius, currentConfig(density), true);
     }
 
-    private void styleSeekLayoutChildren(ViewGroup seekLayout) {
+    private static final int TAG_SEEK_LAYOUT_LISTENER = 0x7E10B201;
+
+    private void styleSeekLayoutChildren(final ViewGroup seekLayout) {
+        if (seekLayout.getTag(TAG_SEEK_LAYOUT_LISTENER) == null) {
+            seekLayout.setTag(TAG_SEEK_LAYOUT_LISTENER, Boolean.TRUE);
+            seekLayout.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b,
+                                           int ol, int ot, int or, int ob) {
+                    try {
+                        reloadPrefs(false);
+                        styleSeekLayoutChildren((ViewGroup) v);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
         int count = seekLayout.getChildCount();
         for (int i = 0; i < count; i++) {
             View child = seekLayout.getChildAt(i);
@@ -427,9 +577,23 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             }
             float density = safeDensity(child);
             LiquidGlassRenderer.Config cfg = currentConfig(density);
-            float cornerPx = Math.min(w, h) * 0.5f;
-            applyGlassForeground(child, cfg, cornerPx, false);
+            applyGlassForeground(child, cfg, -1f, false);
         }
+
+        // Adjunta/actualiza el pager multi-página iOS sobre el FrameLayout raíz de content_scroller
+        seekLayout.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    reloadPrefs(false);
+                    IosControlCenterPager.attachFromDescendant(
+                            seekLayout, currentConfig(safeDensity(seekLayout)),
+                            enabled && iosMultiPageCc, langEs);
+                } catch (Throwable t) {
+                    XposedBridge.log("[ElKingBlurUI] SeekLayout pager err: " + Log.getStackTraceString(t));
+                }
+            }
+        });
     }
 
     private void hookTranssionNotifications(ClassLoader cl) {
@@ -550,7 +714,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         LiquidGlassRenderer.drawGlassSurface(canvas, rect, radius, currentConfig(density), true);
     }
 
-    private void styleVolumeDialog(Object volImpl) {
+    private void styleVolumeDialog(Object volImpl, boolean isTranssionUi) {
         try {
             setBoolField(volImpl, "mUseBackgroundBlur", true);
         } catch (Throwable ignored) {}
@@ -568,16 +732,30 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {}
         }
 
+        if (isTranssionUi) {
+            // En TranSystemUI el slider único usa TrSeekbar.mLiquidGlassShadow (1:1 con EdgeDragHandler, cero deformación);
+            // aplicamos Liquid Glass dedicado al panel expandido de 4 sliders (TrExtensionVolumeView).
+            View extendView = getFieldTyped(volImpl, "mExtendView", View.class);
+            if (extendView != null) {
+                float density = safeDensity(extendView);
+                LiquidGlassRenderer.Config cfg = currentConfig(density);
+                float cornerPx = 28f * density;
+                extendView.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerPx, true));
+                extendView.setClipToOutline(true);
+                applyGlassForeground(extendView, cfg, cornerPx, false);
+            }
+            return;
+        }
+
         View rowsContainer = getFieldTyped(volImpl, "mDialogRowsViewContainer", View.class);
         View rowsView = getFieldTyped(volImpl, "mDialogRowsView", View.class);
         View target = (rowsContainer != null) ? rowsContainer : rowsView;
         if (target != null) {
             float density = safeDensity(target);
             LiquidGlassRenderer.Config cfg = currentConfig(density);
-            float cornerPx = 28f * density;
-            target.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerPx, true));
+            target.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, -1f, true));
             target.setClipToOutline(true);
-            applyGlassForeground(target, cfg, cornerPx, false);
+            applyGlassForeground(target, cfg, -1f, false);
         }
     }
 

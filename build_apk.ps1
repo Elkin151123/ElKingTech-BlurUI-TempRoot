@@ -54,8 +54,10 @@ $appJava = (Get-ChildItem "$root\app\src" -Filter '*.java' -Recurse).FullName + 
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[4/5] Generando DEX con d8 (min-api 31)..."
-$classFiles = (Get-ChildItem $appCls -Filter '*.class' -Recurse).FullName
-& $d8 --release --min-api 31 --lib $androidJar --output $dexDir @classFiles
+$appJar = Join-Path $buildDir 'app-classes.jar'
+& $jarExe cf $appJar -C $appCls .
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $d8 --release --min-api 31 --lib $androidJar --output $dexDir $appJar
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Add-Type -AssemblyName System.IO.Compression
@@ -73,7 +75,7 @@ try {
     $apkZip.Dispose()
 }
 
-Write-Host "[5/5] Alineando y firmando ElKingBlurUI_v2.0.0.apk..."
+Write-Host "[5/5] Alineando y firmando ElKingBlurUI_v2.1.0.apk..."
 $alignedApk = Join-Path $buildDir 'aligned.apk'
 & $zipalign -f 4 $baseApk $alignedApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -90,7 +92,7 @@ if (-not (Test-Path $keystore)) {
     if ($ktExit -ne 0) { exit $ktExit }
 }
 
-$outApk = Join-Path $root 'ElKingBlurUI_v2.0.0.apk'
+$outApk = Join-Path $root 'ElKingBlurUI_v2.1.0.apk'
 if (Test-Path $outApk) { Remove-Item $outApk -Force }
 & $apksigner sign --ks $keystore --ks-pass pass:elkingtech123 --ks-key-alias elkingtech --key-pass pass:elkingtech123 --out $outApk $alignedApk
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

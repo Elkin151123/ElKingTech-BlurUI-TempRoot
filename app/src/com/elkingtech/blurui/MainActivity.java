@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
         topRow.addView(langBtn);
 
         TextView title = new TextView(this);
-        title.setText("ElKing BlurUI  v2.0.0");
+        title.setText("ElKing BlurUI  v2.1.0");
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -300,6 +300,9 @@ public class MainActivity extends Activity {
         addToggle(togglesCard, BlurPrefs.KEY_QS_MEDIA_GLASS, true,
                 t("Centro de Control: Reproductor Multimedia", "Control Center: Media Player"),
                 t("Aplica estilo Liquid Glass a la tarjeta de reproducción", "Applies Liquid Glass surface styling to media card"));
+        addToggle(togglesCard, BlurPrefs.KEY_IOS_MULTIPAGE_CC, true,
+                t("Centro de Control iOS Multi-Página (Música y Modos)", "iOS Multi-Page Control Center (Music & Modes)"),
+                t("Desliza o usa la barra lateral para Música en pantalla completa y Modos", "Swipe or use the side rail for full-screen Music & Connectivity Modes"));
         addToggle(togglesCard, BlurPrefs.KEY_VOLUME_GLASS, true,
                 t("Panel de Volumen Flotante", "Floating Volume Panel"),
                 t("Cápsula translúcida y blur dinámico al subir/bajar volumen", "Translucent glass capsule & dynamic blur on volume panel"));
@@ -402,7 +405,7 @@ public class MainActivity extends Activity {
 
         boolean frosted = (cfg.style == BlurPrefs.STYLE_FROSTED);
         TextView h = new TextView(this);
-        h.setText("ElKing Tech • Liquid Glass v2.0.0");
+        h.setText("ElKing Tech • Liquid Glass v2.1.0");
         h.setTextColor(frosted ? 0xFF07101E : 0xFFD4AF37);
         h.setTextSize(16f);
         h.setTypeface(Typeface.DEFAULT_BOLD);

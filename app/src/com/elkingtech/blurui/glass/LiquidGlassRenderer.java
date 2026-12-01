@@ -4,6 +4,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -11,6 +12,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import com.elkingtech.blurui.BlurPrefs;
 
 /**
@@ -264,6 +266,19 @@ public final class LiquidGlassRenderer {
             boundsF.set(b);
             float corner = resolveCornerRadius(b.width(), b.height(), cfg.density, cornerOverridePx);
             drawGlassSurface(canvas, boundsF, corner, cfg, drawBodyFill);
+        }
+
+        @Override
+        public void getOutline(Outline outline) {
+            if (Build.VERSION.SDK_INT < 21 || outline == null) return;
+            Rect b = getBounds();
+            if (b == null || b.width() <= 0 || b.height() <= 0) {
+                outline.setEmpty();
+                return;
+            }
+            float corner = resolveCornerRadius(b.width(), b.height(), cfg.density, cornerOverridePx);
+            outline.setRoundRect(b, corner);
+            outline.setAlpha(1f);
         }
 
         @Override
