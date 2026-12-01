@@ -5,18 +5,23 @@ import android.app.ActivityManager;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.graphics.Color;
+import android.content.res.Resources;
+import android.graphics.Canvas;
+import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Space;
 import com.elkingtech.blurui.BlurPrefs;
+import com.elkingtech.blurui.glass.LiquidGlassRenderer;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
@@ -28,36 +33,45 @@ import java.lang.reflect.Field;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class BlurMainHook implements IXposedHookLoadPackage {
     private static final String TAG = "ElKingBlurUI";
-    private static final long RELOAD_INTERVAL_MS = 2000L;
-    private static final int TAG_GLASS_SIZE = 0x7E10B100;
+    private static final long RELOAD_INTERVAL_MS = 1500L;
+    private static final int TAG_GLASS_KEY = 0x7E10B200;
 
     private XSharedPreferences prefs;
     private long lastReloadAt = 0L;
 
-    private boolean enabled = true;
-    private boolean unlockApi = true;
-    private boolean dialogBlur = true;
-    private boolean windowBgBlur = false;
-    private boolean glassTint = true;
-    private boolean renderEffectBlur = true;
-    private boolean systemUiGlass = true;
-    private int blurRadius = 32;
-    private float dimAmount = 0.32f;
+    private volatile boolean enabled = true;
+    private volatile boolean unlockApi = true;
+    private volatile boolean dialogBlur = true;
+    private volatile boolean windowBgBlur = false;
+    private volatile boolean glassTint = true;
+    private volatile boolean renderEffectBlur = true;
+
+    private volatile boolean qsTilesGlass = true;
+    private volatile boolean qsSlidersGlass = true;
+    private volatile boolean qsMediaGlass = true;
+    private volatile boolean volumeGlass = true;
+    private volatile boolean notifGlass = true;
+
+    private volatile int glassStyle = BlurPrefs.DEF_GLASS_STYLE;
+    private volatile int blurRadius = BlurPrefs.DEF_BLUR_RADIUS;
+    private volatile int refractionPct = BlurPrefs.DEF_REFRACTION;
+    private volatile int reflectionPct = BlurPrefs.DEF_REFLECTION;
+    private volatile int rimPct = BlurPrefs.DEF_RIM;
+    private volatile int shadowPct = BlurPrefs.DEF_SHADOW;
 
     private final Object blurLock = new Object();
     private WeakReference<Activity> topActivityRef = new WeakReference<>(null);
     private final WeakHashMap<Dialog, View> dialogDecorMap = new WeakHashMap<>();
     private final WeakHashMap<View, Integer> decorRefCount = new WeakHashMap<>();
     private final Set<String> hookedPackages = new HashSet<>();
+    private final ConcurrentHashMap<String, Field> fieldCache = new ConcurrentHashMap<>();
 
-    private static final class LiquidGlassDrawable extends GradientDrawable {
-        LiquidGlassDrawable(Orientation orientation, int[] colors) {
-            super(orientation, colors);
-        }
-    }
+    private final ThreadLocal<Boolean> inNotifDraw = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> inMediaDraw = new ThreadLocal<>();
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
@@ -80,15 +94,19 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             prefs = null;
         }
         reloadPrefs(true);
-        String loadMsg = "Loaded v1.0.4 in " + pkg + " (prefsReady=" + (prefs != null) + ")";
+
+        final ClassLoader cl = lpparam.classLoader;
+        final boolean isSystemUi = "com.android.systemui".equals(pkg);
+        final boolean isTranssionUi = isSystemUi && (XposedHelpers.findClassIfExists(
+                "com.transsion.systemui.blur.TranDepthController", cl) != null);
+
+        String loadMsg = "Loaded v2.0.0 in " + pkg + " (prefsReady=" + (prefs != null)
+                + ", transsion=" + isTranssionUi + ")";
         Log.i(TAG, loadMsg);
         XposedBridge.log("[" + TAG + "] " + loadMsg);
 
-        ClassLoader cl = lpparam.classLoader;
-        boolean isSystemUi = "com.android.systemui".equals(pkg);
-        boolean isTranssionUi = isSystemUi && (XposedHelpers.findClassIfExists(
-                "com.transsion.systemui.blur.TranDepthController", cl) != null);
-
+        // En TranSystemUI nunca sobrescribir BlurUtils / WindowManagerImpl / isHighEndGfx,
+        // para preservar intacto el desenfoque nativo de PanelBlurView en Centro de Control.
         if (!isTranssionUi) {
             hookWindowManagerBlur(cl);
             hookCrossWindowListeners(cl);
@@ -96,7 +114,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
 
         if (isSystemUi) {
             hookSystemUiBlur(cl, isTranssionUi);
-            hookSystemUiVolumeAndQsGlass(cl);
+            hookSystemUiLiquidGlass(cl, isTranssionUi);
         }
 
         hookActivityLifecycle();
@@ -118,10 +136,30 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             windowBgBlur = prefs.getBoolean(BlurPrefs.KEY_WINDOW_BG_BLUR, false);
             glassTint = prefs.getBoolean(BlurPrefs.KEY_GLASS_TINT, true);
             renderEffectBlur = prefs.getBoolean(BlurPrefs.KEY_RENDER_EFFECT_BLUR, true);
-            systemUiGlass = prefs.getBoolean(BlurPrefs.KEY_SYSTEMUI_GLASS, true);
-            blurRadius = Math.max(4, Math.min(80, prefs.getInt(BlurPrefs.KEY_BLUR_RADIUS, 32)));
-            dimAmount = Math.max(0.05f, Math.min(0.80f, prefs.getFloat(BlurPrefs.KEY_DIM_AMOUNT, 0.32f)));
+
+            boolean legacySysUi = prefs.getBoolean(BlurPrefs.KEY_SYSTEMUI_GLASS, true);
+            qsTilesGlass = prefs.getBoolean(BlurPrefs.KEY_QS_TILES_GLASS, legacySysUi);
+            qsSlidersGlass = prefs.getBoolean(BlurPrefs.KEY_QS_SLIDERS_GLASS, legacySysUi);
+            qsMediaGlass = prefs.getBoolean(BlurPrefs.KEY_QS_MEDIA_GLASS, legacySysUi);
+            volumeGlass = prefs.getBoolean(BlurPrefs.KEY_VOLUME_GLASS, legacySysUi);
+            notifGlass = prefs.getBoolean(BlurPrefs.KEY_NOTIF_GLASS, legacySysUi);
+
+            glassStyle = clampInt(prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE), 0, 2);
+            blurRadius = clampInt(prefs.getInt(BlurPrefs.KEY_BLUR_RADIUS, BlurPrefs.DEF_BLUR_RADIUS), 8, 64);
+            refractionPct = clampInt(prefs.getInt(BlurPrefs.KEY_REFRACTION_PCT, BlurPrefs.DEF_REFRACTION), 0, 100);
+            reflectionPct = clampInt(prefs.getInt(BlurPrefs.KEY_REFLECTION_PCT, BlurPrefs.DEF_REFLECTION), 0, 150);
+            rimPct = clampInt(prefs.getInt(BlurPrefs.KEY_RIM_PCT, BlurPrefs.DEF_RIM), 0, 150);
+            shadowPct = clampInt(prefs.getInt(BlurPrefs.KEY_SHADOW_PCT, BlurPrefs.DEF_SHADOW), 0, 150);
         } catch (Throwable ignored) {}
+    }
+
+    private LiquidGlassRenderer.Config currentConfig(float density) {
+        return new LiquidGlassRenderer.Config(
+                glassStyle, blurRadius, refractionPct, reflectionPct, rimPct, shadowPct, density);
+    }
+
+    private float effectiveDimAmount() {
+        return Math.max(0.10f, Math.min(0.68f, 0.14f + (shadowPct / 150f) * 0.48f));
     }
 
     private void hookWindowManagerBlur(ClassLoader cl) {
@@ -202,7 +240,6 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                 }
             } catch (Throwable ignored) {}
 
-            // Only unlock ActivityManager.isHighEndGfx on non-Transsion SystemUI
             try {
                 XposedBridge.hookAllMethods(ActivityManager.class, "isHighEndGfx", new XC_MethodHook() {
                     @Override
@@ -219,8 +256,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             return;
         }
 
-        // Transsion Android 16 SystemUI depth controller (keep native Control Center blur intact,
-        // enhance Volume blur & glass sheen)
+        // En TranSystemUI potenciamos exclusivamente el radio del panel de volumen
         try {
             Class<?> depthCtrl = XposedHelpers.findClassIfExists("com.transsion.systemui.blur.TranDepthController", cl);
             if (depthCtrl != null) {
@@ -230,13 +266,10 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
                                 reloadPrefs(false);
-                                if (!enabled || !systemUiGlass || param.args == null) return;
+                                if (!enabled || !volumeGlass || param.args == null) return;
                                 if (param.args.length >= 3 && param.args[2] instanceof Number) {
                                     float orig = ((Number) param.args[2]).floatValue();
-                                    param.args[2] = Math.min(180f, Math.max(orig, blurRadius * 2.4f));
-                                }
-                                if (param.args.length >= 2 && param.args[1] instanceof View) {
-                                    applyGlassOverlay((View) param.args[1], true, 28f);
+                                    param.args[2] = Math.min(180f, Math.max(orig, blurRadius * 2.6f));
                                 }
                             } catch (Throwable ignored) {}
                         }
@@ -246,8 +279,84 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
     }
 
-    private void hookSystemUiVolumeAndQsGlass(ClassLoader cl) {
-        // 1. Volume Dialog Liquid Glass (TrVolumeDialogImpl + fallback VolumeDialogImpl)
+    private void hookSystemUiLiquidGlass(ClassLoader cl, boolean isTranssionUi) {
+        // 1. Etiqueta de hilo para distinguir el reproductor multimedia de los tiles
+        try {
+            Class<?> mediaViewCls = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.controls.media.QuickCenterMediaView", cl);
+            if (mediaViewCls != null) {
+                XposedBridge.hookAllMethods(mediaViewCls, "onDraw", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        inMediaDraw.set(Boolean.TRUE);
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        inMediaDraw.set(Boolean.FALSE);
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. Superficies del Centro de Control (Tiles, tarjetas grandes, plugin pills y media)
+        try {
+            Class<?> liquidShadowCls = XposedHelpers.findClassIfExists(
+                    "com.transsion.utils.LiquidGlassShadow", cl);
+            if (liquidShadowCls != null) {
+                XposedBridge.hookAllMethods(liquidShadowCls, "draw", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            reloadPrefs(false);
+                            if (!enabled) return;
+                            if (Boolean.TRUE.equals(inNotifDraw.get())) return;
+                            boolean isMedia = Boolean.TRUE.equals(inMediaDraw.get());
+                            if (isMedia ? !qsMediaGlass : !qsTilesGlass) return;
+                            if (param.thisObject == null || param.args == null || param.args.length == 0
+                                    || !(param.args[0] instanceof Canvas)) {
+                                return;
+                            }
+                            Canvas canvas = (Canvas) param.args[0];
+                            drawShadowGlassOverlay(param.thisObject, canvas);
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+
+        // 3. Sliders verticales de Brillo y Volumen en Centro de Control (SeekLayout)
+        try {
+            Class<?> seekCls = XposedHelpers.findClassIfExists(
+                    "com.transsion.systemui.controlcenter.widget.SeekLayout", cl);
+            if (seekCls != null) {
+                XC_MethodHook sliderHook = new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            reloadPrefs(false);
+                            if (!(param.thisObject instanceof ViewGroup)) return;
+                            ViewGroup vg = (ViewGroup) param.thisObject;
+                            styleSeekLayoutChildren(vg);
+                        } catch (Throwable ignored) {}
+                    }
+                };
+                for (String m : new String[]{"onAttachedToWindow", "onLayout"}) {
+                    try {
+                        XposedBridge.hookAllMethods(seekCls, m, sliderHook);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 4. Notificaciones translúcidas Liquid Glass
+        if (isTranssionUi) {
+            hookTranssionNotifications(cl);
+        } else {
+            hookAospNotifications(cl);
+        }
+
+        // 5. Panel de Volumen Flotante
         for (String volClsName : new String[]{
                 "com.android.systemui.volume.TrVolumeDialogImpl",
                 "com.android.systemui.volume.VolumeDialogImpl"}) {
@@ -259,8 +368,10 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
                             reloadPrefs(false);
-                            if (!enabled || !systemUiGlass || param.thisObject == null) return;
-                            styleVolumeDialog(param.thisObject);
+                            if (param.thisObject == null) return;
+                            if (enabled && volumeGlass) {
+                                styleVolumeDialog(param.thisObject);
+                            }
                         } catch (Throwable ignored) {}
                     }
                 };
@@ -271,41 +382,177 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                 }
             } catch (Throwable ignored) {}
         }
+    }
 
-        // 2. Control Center Brightness & Volume Slider Liquid Glass Sheen
+    private void drawShadowGlassOverlay(Object shadowObj, Canvas canvas) {
+        RectF rectClip = getFieldTyped(shadowObj, "rectClip", RectF.class);
+        RectF targetRect = new RectF();
+        if (rectClip != null && rectClip.width() >= 8f && rectClip.height() >= 8f) {
+            targetRect.set(rectClip);
+        } else {
+            int aw = getIntField(shadowObj, "actualWidth", 0);
+            int ah = getIntField(shadowObj, "actualHeight", 0);
+            if (aw < 8 || ah < 8) return;
+            targetRect.set(0f, 0f, aw, ah);
+        }
+
+        float density = safeDensity(null);
+        boolean isCircle = getBoolField(shadowObj, "shouldDrawCircle", false);
+        float cRadius = getFloatField(shadowObj, "cornerRadius", 0f);
+        float radius;
+        if (isCircle) {
+            radius = Math.min(targetRect.width(), targetRect.height()) * 0.5f;
+        } else if (cRadius > 1f) {
+            radius = cRadius;
+        } else {
+            radius = LiquidGlassRenderer.resolveCornerRadius(
+                    Math.round(targetRect.width()), Math.round(targetRect.height()), density, -1f);
+        }
+
+        LiquidGlassRenderer.drawGlassSurface(canvas, targetRect, radius, currentConfig(density), true);
+    }
+
+    private void styleSeekLayoutChildren(ViewGroup seekLayout) {
+        int count = seekLayout.getChildCount();
+        for (int i = 0; i < count; i++) {
+            View child = seekLayout.getChildAt(i);
+            if (child == null || child instanceof Space) continue;
+            int w = child.getWidth();
+            int h = child.getHeight();
+            if (w <= 40 || h <= 40) continue;
+
+            if (!enabled || !qsSlidersGlass) {
+                clearGlassForeground(child);
+                continue;
+            }
+            float density = safeDensity(child);
+            LiquidGlassRenderer.Config cfg = currentConfig(density);
+            float cornerPx = Math.min(w, h) * 0.5f;
+            applyGlassForeground(child, cfg, cornerPx, false);
+        }
+    }
+
+    private void hookTranssionNotifications(ClassLoader cl) {
         try {
-            Class<?> seekCls = XposedHelpers.findClassIfExists(
-                    "com.transsion.systemui.controlcenter.widget.SeekLayout", cl);
-            if (seekCls != null) {
-                XC_MethodHook qsHook = new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        try {
-                            reloadPrefs(false);
-                            if (!(param.thisObject instanceof View)) return;
-                            View v = (View) param.thisObject;
-                            if (!enabled || !systemUiGlass) {
-                                clearGlassOverlay(v);
-                                return;
-                            }
-                            if (v.getWidth() > 0 && v.getHeight() > 0) {
-                                applyGlassOverlay(v, false, 36f);
-                            }
-                        } catch (Throwable ignored) {}
-                    }
-                };
-                for (String m : new String[]{"onSizeChanged", "onAttachedToWindow"}) {
+            Class<?> trNotifBg = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.row.TrNotificationBackgroundView", cl);
+            if (trNotifBg == null) {
+                hookAospNotifications(cl);
+                return;
+            }
+            XposedBridge.hookAllMethods(trNotifBg, "onDraw", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    inNotifDraw.set(Boolean.TRUE);
                     try {
-                        XposedBridge.hookAllMethods(seekCls, m, qsHook);
+                        reloadPrefs(false);
+                        if (!(param.thisObject instanceof View)) return;
+                        if (enabled && notifGlass) {
+                            setIntField(param.thisObject, "mDrawableAlpha", computeNotificationAlpha());
+                        } else {
+                            setIntField(param.thisObject, "mDrawableAlpha", 255);
+                        }
                     } catch (Throwable ignored) {}
                 }
-            }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!enabled || !notifGlass) return;
+                        if (!(param.thisObject instanceof View) || param.args == null
+                                || param.args.length == 0 || !(param.args[0] instanceof Canvas)) {
+                            return;
+                        }
+                        View v = (View) param.thisObject;
+                        Canvas canvas = (Canvas) param.args[0];
+                        drawNotificationGlass(v, canvas);
+                    } catch (Throwable ignored) {
+                    } finally {
+                        inNotifDraw.set(Boolean.FALSE);
+                    }
+                }
+            });
         } catch (Throwable ignored) {}
+    }
+
+    private void hookAospNotifications(ClassLoader cl) {
+        try {
+            Class<?> notifBg = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.row.NotificationBackgroundView", cl);
+            if (notifBg == null) return;
+            XposedBridge.hookAllMethods(notifBg, "draw", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        reloadPrefs(false);
+                        if (!(param.thisObject instanceof View)) return;
+                        if (enabled && notifGlass) {
+                            setIntField(param.thisObject, "mDrawableAlpha", computeNotificationAlpha());
+                        } else {
+                            setIntField(param.thisObject, "mDrawableAlpha", 255);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!enabled || !notifGlass) return;
+                        if (!(param.thisObject instanceof View) || param.args == null
+                                || param.args.length == 0 || !(param.args[0] instanceof Canvas)) {
+                            return;
+                        }
+                        View v = (View) param.thisObject;
+                        Canvas canvas = (Canvas) param.args[0];
+                        drawNotificationGlass(v, canvas);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private int computeNotificationAlpha() {
+        int base;
+        if (glassStyle == BlurPrefs.STYLE_FROSTED) {
+            base = 158;
+        } else if (glassStyle == BlurPrefs.STYLE_SMOKED) {
+            base = 178;
+        } else {
+            base = 142;
+        }
+        int delta = Math.round(((shadowPct - 55) / 100f) * 32f);
+        return clampInt(base + delta, 108, 222);
+    }
+
+    private void drawNotificationGlass(View v, Canvas canvas) {
+        float density = safeDensity(v);
+        if (v.getParent() instanceof View) {
+            View parent = (View) v.getParent();
+            int ph = parent.getHeight();
+            if (ph > 0 && ph < Math.round(46f * density)) {
+                return;
+            }
+        }
+        int w = v.getWidth();
+        int actualH = getIntField(v, "mActualHeight", v.getHeight());
+        int clipTop = getIntField(v, "mClipTopAmount", 0);
+        int clipBot = getIntField(v, "mClipBottomAmount", 0);
+        if (actualH <= 0) actualH = v.getHeight();
+        float bottom = Math.max(clipTop, actualH - clipBot);
+        if (w < 48 || (bottom - clipTop) < 36f * density) return;
+
+        float radius = 22f * density;
+        float[] radii = getFieldTyped(v, "mCornerRadii", float[].class);
+        if (radii != null && radii.length > 0 && radii[0] > 1f) {
+            radius = radii[0];
+        }
+        RectF rect = new RectF(0f, clipTop, w, bottom);
+        LiquidGlassRenderer.drawGlassSurface(canvas, rect, radius, currentConfig(density), true);
     }
 
     private void styleVolumeDialog(Object volImpl) {
         try {
-            setBooleanFieldIfExists(volImpl, "mUseBackgroundBlur", true);
+            setBoolField(volImpl, "mUseBackgroundBlur", true);
         } catch (Throwable ignored) {}
 
         Window w = getFieldTyped(volImpl, "mWindow", Window.class);
@@ -325,90 +572,60 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         View rowsView = getFieldTyped(volImpl, "mDialogRowsView", View.class);
         View target = (rowsContainer != null) ? rowsContainer : rowsView;
         if (target != null) {
-            float density = target.getResources().getDisplayMetrics().density;
-            target.setBackground(buildVolumeGlassBg(density, dimAmount));
+            float density = safeDensity(target);
+            LiquidGlassRenderer.Config cfg = currentConfig(density);
+            float cornerPx = 28f * density;
+            target.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerPx, true));
             target.setClipToOutline(true);
-            applyGlassOverlay(target, true, 28f);
-        }
-        View ringerBox = getFieldTyped(volImpl, "mRingerAndDrawerContainer", View.class);
-        if (ringerBox != null) {
-            float density = ringerBox.getResources().getDisplayMetrics().density;
-            ringerBox.setBackground(buildVolumeGlassBg(density, dimAmount));
-            ringerBox.setClipToOutline(true);
-            applyGlassOverlay(ringerBox, true, 24f);
+            applyGlassForeground(target, cfg, cornerPx, false);
         }
     }
 
-    private static void applyGlassOverlay(View v, boolean strongBorder, float cornerOverrideDp) {
-        if (v == null || Build.VERSION.SDK_INT < 23) return;
+    private static void applyGlassForeground(View v, LiquidGlassRenderer.Config cfg,
+                                             float cornerOverridePx, boolean drawBodyFill) {
+        if (v == null || Build.VERSION.SDK_INT < 23 || cfg == null) return;
         int w = v.getWidth();
         int h = v.getHeight();
-        float density = v.getResources().getDisplayMetrics().density;
-        float cornerPx = (cornerOverrideDp > 0f) ? (cornerOverrideDp * density) : 0f;
-        int key = (w * 10007) ^ (h * 31) ^ (strongBorder ? 1 : 0);
-        Object oldTag = v.getTag(TAG_GLASS_SIZE);
-        if (v.getForeground() instanceof LiquidGlassDrawable && oldTag instanceof Integer && ((Integer) oldTag) == key) {
+        int key = (w * 10007) ^ (h * 31) ^ cfg.signature() ^ (drawBodyFill ? 1 : 0);
+        Object oldKey = v.getTag(TAG_GLASS_KEY);
+        if (v.getForeground() instanceof LiquidGlassRenderer.LiquidGlassOverlayDrawable
+                && oldKey instanceof Integer && ((Integer) oldKey) == key) {
             return;
         }
-        v.setForeground(buildGlassForeground(w, h, density, strongBorder, cornerPx));
-        v.setTag(TAG_GLASS_SIZE, key);
+        v.setForeground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerOverridePx, drawBodyFill));
+        v.setTag(TAG_GLASS_KEY, key);
     }
 
-    private static void clearGlassOverlay(View v) {
+    private static void clearGlassForeground(View v) {
         if (v == null || Build.VERSION.SDK_INT < 23) return;
-        if (v.getForeground() instanceof LiquidGlassDrawable) {
+        if (v.getForeground() instanceof LiquidGlassRenderer.LiquidGlassOverlayDrawable) {
             v.setForeground(null);
-            v.setTag(TAG_GLASS_SIZE, null);
+            v.setTag(TAG_GLASS_KEY, null);
         }
     }
 
-    private static LiquidGlassDrawable buildGlassForeground(
-            int w, int h, float density, boolean strongBorder, float cornerOverridePx) {
-        LiquidGlassDrawable gd = new LiquidGlassDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x38FFFFFF, 0x0AFFFFFF, 0x1600E5FF});
-        gd.setShape(GradientDrawable.RECTANGLE);
-
-        float corner;
-        if (cornerOverridePx > 0f) {
-            corner = cornerOverridePx;
-        } else if (w > 0 && h > 0 && Math.abs(w - h) < Math.round(14f * density)) {
-            corner = Math.min(w, h) * 0.5f;
-        } else if (w > 0 && h > 0 && w > h * 1.45f) {
-            corner = h * 0.5f;
-        } else {
-            corner = 24f * density;
+    private static float safeDensity(View v) {
+        try {
+            if (v != null && v.getResources() != null) {
+                return v.getResources().getDisplayMetrics().density;
+            }
+            return Resources.getSystem().getDisplayMetrics().density;
+        } catch (Throwable ignored) {
+            return 3.0f;
         }
-        gd.setCornerRadius(corner);
-
-        int strokePx = Math.max(2, Math.round((strongBorder ? 1.4f : 1.0f) * density));
-        gd.setStroke(strokePx, strongBorder ? 0x96FFFFFF : 0x6EFFFFFF);
-        return gd;
     }
 
-    private static GradientDrawable buildVolumeGlassBg(float density, float dimAmt) {
-        int topAlpha = Math.max(95, Math.min(195, Math.round(dimAmt * 220f + 60f)));
-        int botAlpha = Math.max(120, Math.min(220, topAlpha + 28));
-        GradientDrawable gd = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(topAlpha, 22, 34, 52), Color.argb(botAlpha, 10, 16, 28)});
-        gd.setShape(GradientDrawable.RECTANGLE);
-        gd.setCornerRadius(28f * density);
-        gd.setStroke(Math.max(2, Math.round(1.4f * density)), 0x99FFFFFF);
-        return gd;
-    }
-
-    private static <T> T getFieldTyped(Object host, String name, Class<T> type) {
-        Class<?> c = host.getClass();
+    private Field findField(Class<?> cls, String name) {
+        String key = cls.getName() + "#" + name;
+        Field cached = fieldCache.get(key);
+        if (cached != null) return cached;
+        Class<?> c = cls;
         while (c != null && c != Object.class) {
             try {
                 Field f = c.getDeclaredField(name);
                 f.setAccessible(true);
-                Object v = f.get(host);
-                if (type.isInstance(v)) {
-                    return type.cast(v);
-                }
-                return null;
+                fieldCache.put(key, f);
+                return f;
             } catch (NoSuchFieldException ignored) {
                 c = c.getSuperclass();
             } catch (Throwable ignored) {
@@ -418,20 +635,56 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         return null;
     }
 
-    private static void setBooleanFieldIfExists(Object host, String name, boolean val) {
-        Class<?> c = host.getClass();
-        while (c != null && c != Object.class) {
-            try {
-                Field f = c.getDeclaredField(name);
-                f.setAccessible(true);
-                f.setBoolean(host, val);
-                return;
-            } catch (NoSuchFieldException ignored) {
-                c = c.getSuperclass();
-            } catch (Throwable ignored) {
-                return;
-            }
+    private <T> T getFieldTyped(Object host, String name, Class<T> type) {
+        try {
+            Field f = findField(host.getClass(), name);
+            if (f == null) return null;
+            Object v = f.get(host);
+            return type.isInstance(v) ? type.cast(v) : null;
+        } catch (Throwable ignored) {
+            return null;
         }
+    }
+
+    private int getIntField(Object host, String name, int defVal) {
+        try {
+            Field f = findField(host.getClass(), name);
+            return (f != null) ? f.getInt(host) : defVal;
+        } catch (Throwable ignored) {
+            return defVal;
+        }
+    }
+
+    private float getFloatField(Object host, String name, float defVal) {
+        try {
+            Field f = findField(host.getClass(), name);
+            return (f != null) ? f.getFloat(host) : defVal;
+        } catch (Throwable ignored) {
+            return defVal;
+        }
+    }
+
+    private boolean getBoolField(Object host, String name, boolean defVal) {
+        try {
+            Field f = findField(host.getClass(), name);
+            return (f != null) ? f.getBoolean(host) : defVal;
+        } catch (Throwable ignored) {
+            return defVal;
+        }
+    }
+
+    private void setIntField(Object host, String name, int val) {
+        try {
+            Field f = findField(host.getClass(), name);
+            if (f != null) f.setInt(host, val);
+        } catch (Throwable ignored) {}
+    }
+
+    private void setBoolField(Object host, String name, boolean val) {
+        try {
+            Field f = findField(host.getClass(), name);
+            if (f != null) f.setBoolean(host, val);
+        } catch (Throwable ignored) {}
     }
 
     private void hookActivityLifecycle() {
@@ -504,7 +757,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             if (lp != null) {
                                 lp.setBlurBehindRadius(blurRadius);
                                 if (glassTint) {
-                                    lp.dimAmount = dimAmount;
+                                    lp.dimAmount = effectiveDimAmount();
                                     window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                                 }
                                 window.setAttributes(lp);
@@ -631,5 +884,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         } else {
             v.post(r);
         }
+    }
+
+    private static int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
     }
 }

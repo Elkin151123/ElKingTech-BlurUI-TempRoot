@@ -19,7 +19,57 @@ public final class BlurPrefs {
     public static final String KEY_SYSTEMUI_GLASS = "systemui_glass";
     public static final String KEY_LANG_ES = "lang_es";
 
+    public static final String KEY_GLASS_STYLE = "glass_style";
+    public static final String KEY_REFRACTION_PCT = "refraction_pct";
+    public static final String KEY_REFLECTION_PCT = "reflection_pct";
+    public static final String KEY_RIM_PCT = "rim_pct";
+    public static final String KEY_SHADOW_PCT = "shadow_pct";
+
+    public static final String KEY_QS_TILES_GLASS = "qs_tiles_glass";
+    public static final String KEY_QS_SLIDERS_GLASS = "qs_sliders_glass";
+    public static final String KEY_QS_MEDIA_GLASS = "qs_media_glass";
+    public static final String KEY_VOLUME_GLASS = "volume_glass";
+    public static final String KEY_NOTIF_GLASS = "notif_glass";
+
+    public static final int STYLE_LIQUID = 0;
+    public static final int STYLE_FROSTED = 1;
+    public static final int STYLE_SMOKED = 2;
+
+    public static final int DEF_BLUR_RADIUS = 36;
+    public static final float DEF_DIM_AMOUNT = 0.32f;
+    public static final int DEF_GLASS_STYLE = STYLE_LIQUID;
+    public static final int DEF_REFRACTION = 65;
+    public static final int DEF_REFLECTION = 85;
+    public static final int DEF_RIM = 100;
+    public static final int DEF_SHADOW = 55;
+
     private BlurPrefs() {}
+
+    public static void resetDefaults(SharedPreferences prefs, boolean keepLangEs) {
+        if (prefs == null) return;
+        prefs.edit()
+                .putBoolean(KEY_ENABLED, true)
+                .putBoolean(KEY_UNLOCK_API, true)
+                .putBoolean(KEY_DIALOG_BLUR, true)
+                .putBoolean(KEY_WINDOW_BG_BLUR, false)
+                .putBoolean(KEY_GLASS_TINT, true)
+                .putBoolean(KEY_RENDER_EFFECT_BLUR, true)
+                .putBoolean(KEY_SYSTEMUI_GLASS, true)
+                .putBoolean(KEY_QS_TILES_GLASS, true)
+                .putBoolean(KEY_QS_SLIDERS_GLASS, true)
+                .putBoolean(KEY_QS_MEDIA_GLASS, true)
+                .putBoolean(KEY_VOLUME_GLASS, true)
+                .putBoolean(KEY_NOTIF_GLASS, true)
+                .putInt(KEY_GLASS_STYLE, DEF_GLASS_STYLE)
+                .putInt(KEY_BLUR_RADIUS, DEF_BLUR_RADIUS)
+                .putInt(KEY_REFRACTION_PCT, DEF_REFRACTION)
+                .putInt(KEY_REFLECTION_PCT, DEF_REFLECTION)
+                .putInt(KEY_RIM_PCT, DEF_RIM)
+                .putInt(KEY_SHADOW_PCT, DEF_SHADOW)
+                .putFloat(KEY_DIM_AMOUNT, DEF_DIM_AMOUNT)
+                .putBoolean(KEY_LANG_ES, keepLangEs)
+                .apply();
+    }
 
     @SuppressWarnings("deprecation")
     public static SharedPreferences getPrefs(Context ctx) {

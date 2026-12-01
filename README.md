@@ -1,11 +1,11 @@
 <div align="center">
   <img src="./assets/elkingtech_logo.jpg" alt="ElKing Tech Solutions Logo" width="480" />
 
-  # [ElKing Tech] ElKing BlurUI — LSPosed SystemUI & Per-App
+  # [ElKing Tech] ElKing BlurUI v2.0.0 — Liquid Glass Studio
 
   **Rey absoluto del sistema de tu equipo.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.0.4-00E5FF?style=for-the-badge)](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases)
+  [![Version](https://img.shields.io/badge/Version-v2.0.0-00E5FF?style=for-the-badge)](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases)
   [![Framework](https://img.shields.io/badge/LSPosed%20%2F%20Vector-API%2093%2B-D4AF37?style=for-the-badge)](#)
   [![Risk](https://img.shields.io/badge/Riesgo-Cero%20Bootloop-00E676?style=for-the-badge)](#)
   [![Telegram](https://img.shields.io/badge/Telegram-ElKingTechSolutions-26A5E4?style=for-the-badge&logo=telegram)](https://t.me/ElKingTechSolutions)
@@ -19,45 +19,43 @@
 
 ## 🇪🇸 Español
 
-**ElKing BlurUI** es una aplicación y módulo **LSPosed / Xposed** desarrollado por **ElKing Tech Solutions** para Android 12–16 (API 31+), diseñado para habilitar **Liquid Glass Blur** en `System UI` y aplicaciones seleccionadas sin tocar `/system` y **sin requerir permiso `su` en KernelSU**.
+**ElKing BlurUI v2.0.0 (Liquid Glass Studio)** es una aplicación y módulo **LSPosed / Xposed** 100% original de **ElKing Tech Solutions** para Android 12–16 (API 31+), diseñado para llevar estética óptica **Liquid Glass (iOS 26)** al Centro de Control, Notificaciones, Panel de Volumen y Diálogos en apps sin modificar `/system` y **sin requerir permiso `su`**.
 
-### Novedades v1.0.4
-* **Liquid Glass real en Centro de Control y Panel de Volumen (`TranSystemUI`):** Aplica cápsula cristal ahumada (`TrVolumeDialogImpl`), brillo especular iOS 26 y borde luminoso en sliders (`SeekLayout`), y potencia dinámica del blur (`TranDepthController.updateEffectBlurRadius <= 200`, `enableVolumeBackgroundEffectBlur`).
-* **Soporte Android 16 / Transsion (`TranDepthController` + `com.transsion.launcher3`):** Añade `com.transsion.launcher3` al `xposedscope` y desbloquea `TranDepthController.canPanelDepth()` / `canUnionRenderEffect()`.
-* **Botón "Restablecer predeterminados":** Restaura al instante los valores originales sin perder tu idioma elegido.
-* **Scope recomendado (`xposedscope`) incluido:** Pre-recomienda automáticamente `System UI` (`com.android.systemui`), Launchers Transsion (`XOSLauncher`, `HiLauncher`), `Launcher3`, `Pixel Launcher` y `Ajustes` al activar el módulo en Vector/LSPosed.
-* **Blur GPU universal (`RenderEffect`):** Funciona visiblemente tras diálogos y popups en **cualquier teléfono Android 12–16 (incluyendo MediaTek / TranssionOS)** incluso cuando SurfaceFlinger desactiva el blur nativo.
-* **Desbloqueo específico para `System UI`:** Desbloquea `BlurUtils.supportsBlursOnWindows()`, `blurRadiusOfRatio()` e `ActivityManager.isHighEndGfx()` solo dentro de `com.android.systemui`, además de `isCrossWindowBlurEnabled()` en apps seleccionadas.
-* **Vista previa en vivo garantizada:** Usa `RenderEffect` + `FLAG_BLUR_BEHIND` al instante dentro de la app.
+### Novedades v2.0.0 — Liquid Glass Studio
+* **Estudio interactivo en vivo:** Arrastra la píldora de cristal sobre orbes luminosos para ver desenfoque GPU (`RenderEffect`) + refracción en tiempo real (con shader AGSL en Android 13–16) al instante mientras mueves los deslizadores.
+* **3 estilos ópticos instantáneos:** **Liquid**, **Frosted** y **Ahumado (`Smoked`)**.
+* **Control óptico preciso:** Ajusta independientemente **Desenfoque (`8–64 px`)**, **Refracción óptica (`0–100%`)**, **Reflexión especular (`0–150%`)**, **Borde cristal / Rim (`0–150%`)** y **Sombra/tinte (`0–150%`)**.
+* **Interruptores por superficie:** Controla de forma independiente **Centro de Control (Tiles y Tarjetas)**, **Sliders de Brillo/Volumen**, **Reproductor Multimedia**, **Panel de Volumen Flotante**, **Tarjetas de Notificaciones**, **Diálogos GPU en Apps** y **API Blur AOSP**.
+* **Compatible con MediaTek / TranssionOS (Android 16):** Preserva intacto el blur nativo de `PanelBlurView` y añade reflejo especular, halo cromático interno y borde luminoso direccional sin solapar textos.
+* **Botón obligatorio "Restablecer predeterminados":** Restaura los valores de fábrica conservando tu idioma elegido.
 
 ### Guía de Instalación
 1. Asegúrate de tener activos **ReZygisk** (o `ZygiskNext`) + **LSPosed / Vector**.
-2. Si tenías una versión anterior, desinstálala primero para que Vector dispare la notificación de módulo nuevo. Instala **`ElKingBlurUI_v1.0.4.apk`** desde [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
-3. Abre **LSPosed / Vector** → **Módulos** → activa **`ElKing BlurUI`** y confirma **`System UI`** + tu Launcher/apps en el *Scope*. ❌ *No marques `Sistema Android` (`android`).*
-4. Reinicia las apps seleccionadas o aplica **Soft Reboot** si marcaste `System UI`.
-5. Abre **ElKing BlurUI**, ajusta radio (`10–64 px`) y tinte, y pulsa **"Probar Efecto Liquid Glass"**.
+2. Instala **`ElKingBlurUI_v2.0.0.apk`** desde [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
+3. Abre **LSPosed / Vector** → **Módulos** → activa **`ElKing BlurUI`** y confirma **`System UI`** (`com.android.systemui`) + tu Launcher y apps en el *Scope*. ❌ *No marques `Sistema Android` (`android`).*
+4. Reinicia **System UI** (o aplica Soft Reboot) y tus apps del Scope.
+5. Abre **ElKing BlurUI**, personaliza tu estilo en el Estudio y disfruta **Liquid Glass**.
 
 ---
 
 ## 🇬🇧 English
 
-**ElKing BlurUI** is an **LSPosed / Xposed** app and module developed by **ElKing Tech Solutions** for Android 12–16 (API 31+), bringing **Liquid Glass Blur** to `System UI` and chosen apps without touching `/system` or requiring **`su` permission**.
+**ElKing BlurUI v2.0.0 (Liquid Glass Studio)** is a 100% original **LSPosed / Xposed** app and module by **ElKing Tech Solutions** for Android 12–16 (API 31+), bringing authentic **iOS 26 Liquid Glass** optics to Control Center, Notifications, Volume Panel, and Scoped App Dialogs without touching `/system` or requiring **`su` permission**.
 
-### What's New in v1.0.4
-* **Real Liquid Glass for Control Center & Volume Panel (`TranSystemUI`):** Styles the Volume capsule (`TrVolumeDialogImpl`) in frosted smoked glass, adds iOS 26 specular sheen + luminous borders on sliders (`SeekLayout`), and dynamically scales blur depth (`TranDepthController`).
-* **Android 16 / Transsion Support (`TranDepthController` + `com.transsion.launcher3`):** Adds `com.transsion.launcher3` to `xposedscope` and unlocks `TranDepthController.canPanelDepth()` / `canUnionRenderEffect()`.
-* **Reset to Defaults button:** Instantly restores factory settings while keeping your selected language.
-* **Built-in `xposedscope`:** Automatically recommends `System UI` (`com.android.systemui`), Transsion Launchers (`XOSLauncher`, `HiLauncher`), `Launcher3`, `Pixel Launcher`, and `Settings` in LSPosed/Vector.
-* **Universal GPU Blur (`RenderEffect`):** Blurs dialog backdrops on **all Android 12–16 devices (including MediaTek / TranssionOS)** even when SurfaceFlinger native window blur is disabled.
-* **Dedicated `System UI` Hooks:** Unlocks `BlurUtils.supportsBlursOnWindows()`, `blurRadiusOfRatio()`, and `ActivityManager.isHighEndGfx()` inside `com.android.systemui`, alongside `isCrossWindowBlurEnabled()` per app.
-* **Guaranteed Live Preview:** Uses `RenderEffect` + `FLAG_BLUR_BEHIND` right inside the companion app.
+### What's New in v2.0.0 — Liquid Glass Studio
+* **Live Interactive Studio Preview:** Drag the floating glass pill across glowing studio orbs to preview real-time GPU `RenderEffect` blur + edge refraction (AGSL shader on Android 13–16) as you adjust every slider.
+* **3 Instant Optical Presets:** **Liquid**, **Frosted**, and **Smoked**.
+* **Granular Optical Sliders:** Fine-tune **Blur (`8–64 px`)**, **Optical Refraction (`0–100%`)**, **Specular Reflection (`0–150%`)**, **Crystal Rim (`0–150%`)**, and **Shadow & Depth Tint (`0–150%`)**.
+* **Per-Surface Toggles:** Independently enable/disable **Control Center Tiles & Cards**, **Brightness & Volume Sliders**, **Media Player Card**, **Floating Volume Panel**, **Notification Cards**, **GPU App Dialogs**, and **Blur API Unlock**.
+* **MediaTek / TranssionOS Safe (Android 16):** Keeps native `PanelBlurView` backdrop blur intact while layering directional specular sheen, chromatic inner refraction, and crisp glass rims with zero label overlap.
+* **Mandatory "Reset to Defaults" Button:** Restores all optical settings & toggles cleanly while preserving your chosen language.
 
 ### Installation Guide
 1. Ensure **ReZygisk** (or `ZygiskNext`) + **LSPosed / Vector** are active.
-2. Uninstall any older version first if upgrading, then install **`ElKingBlurUI_v1.0.4.apk`** from [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
-3. Open **LSPosed / Vector** → **Modules** → enable **`ElKing BlurUI`** and keep **`System UI`** + your Launcher/apps checked in Scope. ❌ *Do NOT select `Android System` (`android`).*
-4. Reopen target apps (or perform a **Soft Reboot** for `System UI`).
-5. Open **ElKing BlurUI**, tune blur radius (`10–64 px`) and dim, and tap **"Preview Liquid Glass Blur"**.
+2. Install **`ElKingBlurUI_v2.0.0.apk`** from [**Releases**](https://github.com/Elkin151123/ElKingTech-BlurUI-TempRoot/releases).
+3. Open **LSPosed / Vector** → **Modules** → enable **`ElKing BlurUI`** with **`System UI`** (`com.android.systemui`) + your Launcher/apps checked in Scope. ❌ *Do NOT check `Android System` (`android`).*
+4. Restart **System UI** (or Soft Reboot) and reopened scoped apps.
+5. Open **ElKing BlurUI**, tune your glass style in the Studio, and enjoy.
 
 ---
 

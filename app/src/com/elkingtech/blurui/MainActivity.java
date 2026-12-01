@@ -24,6 +24,7 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.elkingtech.blurui.glass.LiquidGlassRenderer;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -32,6 +33,8 @@ public class MainActivity extends Activity {
     private ScrollView rootScroll;
     private TextView xposedStatusTv;
     private TextView hwBlurStatusTv;
+    private LiquidGlassPreviewView previewView;
+    private final TextView[] styleButtons = new TextView[3];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,12 +43,15 @@ public class MainActivity extends Activity {
         isEs = BlurPrefs.isSpanish(this);
         buildUi();
         refreshStatus();
+        refreshStyleButtons();
+        refreshLivePreview();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         refreshStatus();
+        refreshLivePreview();
     }
 
     private String t(String es, String en) {
@@ -70,6 +76,34 @@ public class MainActivity extends Activity {
         gd.setCornerRadius(dp(14));
         gd.setStroke(dp(1), strokeColor);
         return gd;
+    }
+
+    private LiquidGlassRenderer.Config readCurrentConfig() {
+        float density = getResources().getDisplayMetrics().density;
+        int style = prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE);
+        int blur = prefs.getInt(BlurPrefs.KEY_BLUR_RADIUS, BlurPrefs.DEF_BLUR_RADIUS);
+        int refract = prefs.getInt(BlurPrefs.KEY_REFRACTION_PCT, BlurPrefs.DEF_REFRACTION);
+        int reflect = prefs.getInt(BlurPrefs.KEY_REFLECTION_PCT, BlurPrefs.DEF_REFLECTION);
+        int rim = prefs.getInt(BlurPrefs.KEY_RIM_PCT, BlurPrefs.DEF_RIM);
+        int shadow = prefs.getInt(BlurPrefs.KEY_SHADOW_PCT, BlurPrefs.DEF_SHADOW);
+        return new LiquidGlassRenderer.Config(style, blur, refract, reflect, rim, shadow, density);
+    }
+
+    private void refreshLivePreview() {
+        if (previewView != null) {
+            previewView.updateConfig(readCurrentConfig(), isEs);
+        }
+    }
+
+    private void refreshStyleButtons() {
+        int curStyle = prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE);
+        for (int i = 0; i < styleButtons.length; i++) {
+            TextView b = styleButtons[i];
+            if (b == null) continue;
+            boolean active = (i == curStyle);
+            b.setBackground(pillBtnBg(active ? 0x3300E5FF : 0x14FFFFFF, active ? 0xFF00E5FF : 0x33FFFFFF));
+            b.setTextColor(active ? Color.WHITE : 0xFFA9C0D8);
+        }
     }
 
     private void buildUi() {
@@ -118,7 +152,7 @@ public class MainActivity extends Activity {
         topRow.addView(langBtn);
 
         TextView title = new TextView(this);
-        title.setText("ElKing BlurUI  v1.0.4");
+        title.setText("ElKing BlurUI  v2.0.0");
         title.setTextColor(Color.WHITE);
         title.setTextSize(22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -126,8 +160,8 @@ public class MainActivity extends Activity {
         header.addView(title);
 
         TextView slogan = new TextView(this);
-        slogan.setText(t("Rey absoluto del sistema de tu equipo • Liquid Glass SystemUI & Apps",
-                "Absolute king of your device's system • Liquid Glass SystemUI & Apps"));
+        slogan.setText(t("Rey absoluto del sistema • Liquid Glass Studio (SystemUI & Apps)",
+                "Absolute king of your system • Liquid Glass Studio (SystemUI & Apps)"));
         slogan.setTextColor(0xFFA9C0D8);
         slogan.setTextSize(12.5f);
         header.addView(slogan);
@@ -154,14 +188,96 @@ public class MainActivity extends Activity {
 
         TextView scopeHintTv = new TextView(this);
         scopeHintTv.setText(t(
-                "Scope recomendado en LSPosed/Vector: System UI (com.android.systemui) + tu Launcher + apps (Ajustes, Telegram, etc.).",
-                "Recommended LSPosed/Vector Scope: System UI (com.android.systemui) + Launcher + apps (Settings, Telegram, etc.)."));
+                "Scope LSPosed/Vector: System UI (com.android.systemui) + Launcher + apps.",
+                "LSPosed/Vector Scope: System UI (com.android.systemui) + Launcher + apps."));
         scopeHintTv.setTextColor(0xFFB8C7DB);
         scopeHintTv.setTextSize(11.5f);
         scopeHintTv.setPadding(0, dp(6), 0, 0);
         statusCard.addView(scopeHintTv);
 
-        // 3. Toggles Card
+        // 3. Interactive Live Studio Preview + Style Presets Card
+        LinearLayout studioCard = new LinearLayout(this);
+        studioCard.setOrientation(LinearLayout.VERTICAL);
+        studioCard.setBackground(cardBg(0x6600E5FF));
+        studioCard.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(12);
+        root.addView(studioCard, stLp);
+
+        addSectionTitle(studioCard, t("ESTUDIO EN VIVO LIQUID GLASS", "LIVE LIQUID GLASS STUDIO"));
+
+        previewView = new LiquidGlassPreviewView(this, readCurrentConfig(), isEs);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(205));
+        pvLp.topMargin = dp(4);
+        studioCard.addView(previewView, pvLp);
+
+        TextView dragHint = new TextView(this);
+        dragHint.setText(t(
+                "Arrastra la píldora de cristal para probar refracción y desenfoque en vivo",
+                "Drag the glass lens to test live refraction & blur"));
+        dragHint.setTextColor(0xFF8FA5BE);
+        dragHint.setTextSize(11.5f);
+        dragHint.setGravity(Gravity.CENTER);
+        dragHint.setPadding(0, dp(8), 0, dp(10));
+        studioCard.addView(dragHint);
+
+        LinearLayout styleRow = new LinearLayout(this);
+        styleRow.setOrientation(LinearLayout.HORIZONTAL);
+        studioCard.addView(styleRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        String[] styleLabels = new String[]{
+                t("Liquid", "Liquid"),
+                t("Frosted", "Frosted"),
+                t("Ahumado", "Smoked")
+        };
+        for (int i = 0; i < 3; i++) {
+            final int styleIdx = i;
+            TextView btn = new TextView(this);
+            btn.setText(styleLabels[i]);
+            btn.setTextSize(12.5f);
+            btn.setTypeface(Typeface.DEFAULT_BOLD);
+            btn.setGravity(Gravity.CENTER);
+            btn.setPadding(dp(8), dp(10), dp(8), dp(10));
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    prefs.edit().putInt(BlurPrefs.KEY_GLASS_STYLE, styleIdx).apply();
+                    refreshStyleButtons();
+                    refreshLivePreview();
+                }
+            });
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) bLp.leftMargin = dp(8);
+            styleRow.addView(btn, bLp);
+            styleButtons[i] = btn;
+        }
+
+        // 4. Studio Sliders Card
+        LinearLayout slidersCard = new LinearLayout(this);
+        slidersCard.setOrientation(LinearLayout.VERTICAL);
+        slidersCard.setBackground(cardBg(0x44D4AF37));
+        slidersCard.setPadding(dp(16), dp(12), dp(16), dp(14));
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slLp.topMargin = dp(12);
+        root.addView(slidersCard, slLp);
+
+        addSectionTitle(slidersCard, t("AJUSTES ÓPTICOS LIQUID GLASS", "LIQUID GLASS OPTICAL STUDIO"));
+        addIntSlider(slidersCard, BlurPrefs.KEY_BLUR_RADIUS, BlurPrefs.DEF_BLUR_RADIUS, 8, 64,
+                t("Desenfoque (Blur)", "Blur radius"), "px");
+        addIntSlider(slidersCard, BlurPrefs.KEY_REFRACTION_PCT, BlurPrefs.DEF_REFRACTION, 0, 100,
+                t("Refracción óptica", "Optical refraction"), "%");
+        addIntSlider(slidersCard, BlurPrefs.KEY_REFLECTION_PCT, BlurPrefs.DEF_REFLECTION, 0, 150,
+                t("Reflexión especular", "Specular reflection"), "%");
+        addIntSlider(slidersCard, BlurPrefs.KEY_RIM_PCT, BlurPrefs.DEF_RIM, 0, 150,
+                t("Borde cristal (Rim)", "Crystal rim border"), "%");
+        addIntSlider(slidersCard, BlurPrefs.KEY_SHADOW_PCT, BlurPrefs.DEF_SHADOW, 0, 150,
+                t("Sombra y contraste", "Shadow & depth tint"), "%");
+
+        // 5. System Surfaces Toggles Card
         LinearLayout togglesCard = new LinearLayout(this);
         togglesCard.setOrientation(LinearLayout.VERTICAL);
         togglesCard.setBackground(cardBg(0x4400E5FF));
@@ -171,48 +287,35 @@ public class MainActivity extends Activity {
         tcLp.topMargin = dp(12);
         root.addView(togglesCard, tcLp);
 
-        addSectionTitle(togglesCard, t("FUNCIONES LSPOSED (CERO BOOTLOOP)", "LSPOSED FEATURES (ZERO BOOTLOOP)"));
+        addSectionTitle(togglesCard, t("SUPERFICIES DEL SISTEMA", "SYSTEM SURFACES"));
         addToggle(togglesCard, BlurPrefs.KEY_ENABLED, true,
                 t("Activar ElKing BlurUI", "Enable ElKing BlurUI"),
-                t("Habilita los hooks en System UI y apps del Scope", "Enables blur hooks in System UI & scoped apps"));
-        addToggle(togglesCard, BlurPrefs.KEY_UNLOCK_API, true,
-                t("Desbloquear API Blur (System UI + Apps)", "Unlock Blur API (System UI + Apps)"),
-                t("Desbloquea BlurUtils, isHighEndGfx (SystemUI) e isCrossWindowBlurEnabled()", "Unlocks BlurUtils, isHighEndGfx (SystemUI) & isCrossWindowBlurEnabled()"));
-        addToggle(togglesCard, BlurPrefs.KEY_RENDER_EFFECT_BLUR, true,
-                t("Blur GPU universal (RenderEffect)", "Universal GPU Blur (RenderEffect)"),
-                t("Funciona en MediaTek/Transsion aunque el sistema desactive blur nativo", "Works on MediaTek/Transsion even when system native blur is disabled"));
-        addToggle(togglesCard, BlurPrefs.KEY_SYSTEMUI_GLASS, true,
-                t("Liquid Glass en Volumen y Centro de Control", "Liquid Glass on Volume & Control Center"),
-                t("Aplica brillo especular, borde cristal y blur dinámico en SystemUI", "Applies specular sheen, glass rim & dynamic blur in SystemUI"));
+                t("Interruptor maestro de hooks en System UI y apps", "Master switch for System UI & scoped app hooks"));
+        addToggle(togglesCard, BlurPrefs.KEY_QS_TILES_GLASS, true,
+                t("Centro de Control: Tiles y Tarjetas", "Control Center: Tiles & Cards"),
+                t("Brillo especular, refracción y borde cristal en tiles QS", "Specular sheen, refraction & glass rim on QS tiles"));
+        addToggle(togglesCard, BlurPrefs.KEY_QS_SLIDERS_GLASS, true,
+                t("Centro de Control: Brillo y Volumen", "Control Center: Brightness & Volume Sliders"),
+                t("Borde luminoso y reflejo de vidrio en barras verticales", "Luminous glass rim & specular highlight on vertical sliders"));
+        addToggle(togglesCard, BlurPrefs.KEY_QS_MEDIA_GLASS, true,
+                t("Centro de Control: Reproductor Multimedia", "Control Center: Media Player"),
+                t("Aplica estilo Liquid Glass a la tarjeta de reproducción", "Applies Liquid Glass surface styling to media card"));
+        addToggle(togglesCard, BlurPrefs.KEY_VOLUME_GLASS, true,
+                t("Panel de Volumen Flotante", "Floating Volume Panel"),
+                t("Cápsula translúcida y blur dinámico al subir/bajar volumen", "Translucent glass capsule & dynamic blur on volume panel"));
+        addToggle(togglesCard, BlurPrefs.KEY_NOTIF_GLASS, true,
+                t("Tarjetas de Notificaciones", "Notification Cards"),
+                t("Notificaciones translúcidas Liquid Glass sobre el fondo difuminado", "Translucent Liquid Glass notification cards over shade blur"));
         addToggle(togglesCard, BlurPrefs.KEY_DIALOG_BLUR, true,
-                t("Desenfoque detrás de Diálogos (Liquid Glass)", "Dialog Blur-Behind (Liquid Glass)"),
-                t("Aplica FLAG_BLUR_BEHIND al abrir diálogos y popups", "Applies FLAG_BLUR_BEHIND when dialogs open"));
-        addToggle(togglesCard, BlurPrefs.KEY_WINDOW_BG_BLUR, false,
-                t("Desenfoque de fondo en ventana de diálogo", "Dialog Window Background Blur"),
-                t("Aplica setBackgroundBlurRadius (opcional en ventanas claras)", "Applies setBackgroundBlurRadius on dialog windows"));
-        addToggle(togglesCard, BlurPrefs.KEY_GLASS_TINT, true,
-                t("Tinte oscuro translúcido", "Dark translucent tint"),
-                t("Añade dim controlado para mejorar legibilidad del vidrio", "Adds controlled dim for better glass contrast"));
+                t("Diálogos y Popups en Apps (RenderEffect GPU)", "App Dialogs & Popups (GPU RenderEffect)"),
+                t("Desenfoque detrás de diálogos compatible con MediaTek/Transsion", "Dialog backdrop blur compatible with MediaTek/Transsion"));
+        addToggle(togglesCard, BlurPrefs.KEY_UNLOCK_API, true,
+                t("Desbloquear API Blur (AOSP / Apps)", "Unlock Blur API (AOSP / Apps)"),
+                t("Habilita BlurUtils e isCrossWindowBlurEnabled() en apps del Scope", "Enables BlurUtils & isCrossWindowBlurEnabled() in scoped apps"));
 
-        // 4. Sliders Card
-        LinearLayout slidersCard = new LinearLayout(this);
-        slidersCard.setOrientation(LinearLayout.VERTICAL);
-        slidersCard.setBackground(cardBg(0x44D4AF37));
-        slidersCard.setPadding(dp(16), dp(12), dp(16), dp(12));
-        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slLp.topMargin = dp(12);
-        root.addView(slidersCard, slLp);
-
-        addSectionTitle(slidersCard, t("INTENSIDAD LIQUID GLASS", "LIQUID GLASS INTENSITY"));
-        addIntSlider(slidersCard, BlurPrefs.KEY_BLUR_RADIUS, 32, 10, 64,
-                t("Radio de desenfoque", "Blur radius"), "px");
-        addFloatSlider(slidersCard, BlurPrefs.KEY_DIM_AMOUNT, 0.32f, 0.10f, 0.65f,
-                t("Oscurecimiento de fondo", "Background dim"), "%");
-
-        // 5. Preview Button
+        // 6. Preview Dialog Button
         TextView previewBtn = new TextView(this);
-        previewBtn.setText(t("PROBAR EFECTO LIQUID GLASS", "PREVIEW LIQUID GLASS BLUR"));
+        previewBtn.setText(t("PROBAR DIÁLOGO LIQUID GLASS", "PREVIEW LIQUID GLASS DIALOG"));
         previewBtn.setTextColor(0xFF070B12);
         previewBtn.setTextSize(14f);
         previewBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -230,7 +333,7 @@ public class MainActivity extends Activity {
         });
         root.addView(previewBtn, pbLp);
 
-        // 5.5 Reset to Defaults Button
+        // 7. Mandatory Reset to Defaults Button
         TextView resetBtn = new TextView(this);
         resetBtn.setText(t("RESTABLECER PREDETERMINADOS", "RESET TO DEFAULTS"));
         resetBtn.setTextColor(0xFFFF8A80);
@@ -245,18 +348,8 @@ public class MainActivity extends Activity {
         resetBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                prefs.edit()
-                        .putBoolean(BlurPrefs.KEY_ENABLED, true)
-                        .putBoolean(BlurPrefs.KEY_UNLOCK_API, true)
-                        .putBoolean(BlurPrefs.KEY_RENDER_EFFECT_BLUR, true)
-                        .putBoolean(BlurPrefs.KEY_SYSTEMUI_GLASS, true)
-                        .putBoolean(BlurPrefs.KEY_DIALOG_BLUR, true)
-                        .putBoolean(BlurPrefs.KEY_WINDOW_BG_BLUR, false)
-                        .putBoolean(BlurPrefs.KEY_GLASS_TINT, true)
-                        .putInt(BlurPrefs.KEY_BLUR_RADIUS, 32)
-                        .putFloat(BlurPrefs.KEY_DIM_AMOUNT, 0.32f)
-                        .putBoolean(BlurPrefs.KEY_LANG_ES, isEs)
-                        .apply();
+                BlurPrefs.resetDefaults(prefs, isEs);
+                refreshLivePreview();
                 Toast.makeText(MainActivity.this,
                         t("Valores predeterminados restablecidos", "Defaults restored"),
                         Toast.LENGTH_SHORT).show();
@@ -266,8 +359,9 @@ public class MainActivity extends Activity {
         root.addView(resetBtn, rbLp);
 
         TextView tip = new TextView(this);
-        tip.setText(t("Sin permiso 'su' requerido. Si actualizas desde v1.0.0, desinstala v1.0.0 antes o activa System UI + tus apps en el Scope.",
-                "No 'su' permission needed. When updating from v1.0.0, uninstall v1.0.0 first or check System UI + your apps in Scope."));
+        tip.setText(t(
+                "Sin permiso 'su' requerido. Los cambios de diseño se aplican en tiempo real en System UI (puede tardar ~2s tras volver al panel).",
+                "No 'su' permission required. Style adjustments apply dynamically in System UI (~2s after returning to the panel)."));
         tip.setTextColor(0xFF9FB4CC);
         tip.setTextSize(12f);
         tip.setGravity(Gravity.CENTER);
@@ -300,32 +394,26 @@ public class MainActivity extends Activity {
         final Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
+        LiquidGlassRenderer.Config cfg = readCurrentConfig();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(20), dp(22), dp(20));
+        box.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, dp(24), true));
 
-        GradientDrawable boxBg = new GradientDrawable();
-        boxBg.setColor(0xB8111826);
-        boxBg.setCornerRadius(dp(22));
-        boxBg.setStroke(dp(1), 0x9900E5FF);
-        box.setBackground(boxBg);
-
+        boolean frosted = (cfg.style == BlurPrefs.STYLE_FROSTED);
         TextView h = new TextView(this);
-        h.setText("ElKing Tech • Liquid Glass v1.0.1");
-        h.setTextColor(0xFFD4AF37);
+        h.setText("ElKing Tech • Liquid Glass v2.0.0");
+        h.setTextColor(frosted ? 0xFF07101E : 0xFFD4AF37);
         h.setTextSize(16f);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(h);
 
-        int radius = prefs.getInt(BlurPrefs.KEY_BLUR_RADIUS, 32);
-        float dim = prefs.getFloat(BlurPrefs.KEY_DIM_AMOUNT, 0.32f);
-        boolean useGpuRenderEffect = prefs.getBoolean(BlurPrefs.KEY_RENDER_EFFECT_BLUR, true);
-
+        float dim = Math.max(0.10f, Math.min(0.68f, 0.14f + (cfg.shadowPct / 150f) * 0.48f));
         TextView body = new TextView(this);
         body.setText(t(
-                "Vista previa en vivo (Radio: " + radius + "px • GPU RenderEffect: " + (useGpuRenderEffect ? "ON" : "OFF") + ").\nObserva cómo el fondo detrás de esta tarjeta se difumina limpiamente en Android 12–16.",
-                "Live preview (Radius: " + radius + "px • GPU RenderEffect: " + (useGpuRenderEffect ? "ON" : "OFF") + ").\nNotice the smoothly blurred background behind this card on Android 12–16."));
-        body.setTextColor(Color.WHITE);
+                "Vista previa óptica (Blur: " + cfg.blurRadius + "px • Refracción: " + cfg.refractionPct + "% • Rim: " + cfg.rimPct + "%).\nObserva el desenfoque GPU detrás de este diálogo Liquid Glass.",
+                "Optical preview (Blur: " + cfg.blurRadius + "px • Refraction: " + cfg.refractionPct + "% • Rim: " + cfg.rimPct + "%).\nNotice the smooth GPU blur behind this Liquid Glass dialog."));
+        body.setTextColor(frosted ? 0xFF0E1B2E : Color.WHITE);
         body.setTextSize(13f);
         body.setPadding(0, dp(10), 0, dp(16));
         box.addView(body);
@@ -354,15 +442,15 @@ public class MainActivity extends Activity {
                 w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
                 w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                 WindowManager.LayoutParams lp = w.getAttributes();
-                lp.setBlurBehindRadius(radius);
+                lp.setBlurBehindRadius(cfg.blurRadius);
                 lp.dimAmount = dim;
                 w.setAttributes(lp);
-                w.setBackgroundBlurRadius(radius);
+                w.setBackgroundBlurRadius(cfg.blurRadius);
             }
         }
 
-        if (Build.VERSION.SDK_INT >= 31 && useGpuRenderEffect && rootScroll != null) {
-            float gpuR = Math.max(4f, radius * 0.55f);
+        if (Build.VERSION.SDK_INT >= 31 && rootScroll != null) {
+            float gpuR = Math.max(4f, cfg.blurRadius * 0.55f);
             rootScroll.setRenderEffect(RenderEffect.createBlurEffect(gpuR, gpuR, Shader.TileMode.CLAMP));
         }
 
@@ -426,36 +514,6 @@ public class MainActivity extends Activity {
         parent.addView(row);
     }
 
-    private void addFloatSlider(LinearLayout parent, final String key, float defVal,
-                                final float minVal, final float maxVal, final String title, final String unit) {
-        float cur = prefs.getFloat(key, defVal);
-        int curPct = Math.round(((cur - minVal) / (maxVal - minVal)) * 100f);
-
-        final TextView label = new TextView(this);
-        label.setText(String.format(Locale.US, "%s: %d%s", title, Math.round(cur * 100f), unit));
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(13f);
-        label.setPadding(0, dp(8), 0, dp(2));
-        parent.addView(label);
-
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(100);
-        sb.setProgress(Math.max(0, Math.min(100, curPct)));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                float val = minVal + (progress / 100f) * (maxVal - minVal);
-                label.setText(String.format(Locale.US, "%s: %d%s", title, Math.round(val * 100f), unit));
-                if (fromUser) {
-                    prefs.edit().putFloat(key, val).apply();
-                }
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        parent.addView(sb);
-    }
-
     private void addIntSlider(LinearLayout parent, final String key, int defVal,
                               final int minVal, final int maxVal, final String title, final String unit) {
         int cur = prefs.getInt(key, defVal);
@@ -476,6 +534,7 @@ public class MainActivity extends Activity {
                 label.setText(String.format(Locale.US, "%s: %d %s", title, val, unit));
                 if (fromUser) {
                     prefs.edit().putInt(key, val).apply();
+                    refreshLivePreview();
                 }
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -496,6 +555,7 @@ public class MainActivity extends Activity {
             xposedStatusTv.setTextColor(0xFFFFD54F);
         }
 
+        boolean agslReady = Build.VERSION.SDK_INT >= 33;
         boolean hwBlur = false;
         if (Build.VERSION.SDK_INT >= 31) {
             try {
@@ -503,12 +563,12 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         if (hwBlur) {
-            hwBlurStatusTv.setText(t("✔ Cross-Window Blur nativo habilitado + RenderEffect GPU activo",
-                    "✔ Native Cross-Window Blur enabled + GPU RenderEffect active"));
+            hwBlurStatusTv.setText(t("✔ Blur nativo + GPU RenderEffect" + (agslReady ? " + AGSL activos" : " activos"),
+                    "✔ Native blur + GPU RenderEffect" + (agslReady ? " + AGSL active" : " active")));
             hwBlurStatusTv.setTextColor(0xFF00E5FF);
         } else {
-            hwBlurStatusTv.setText(t("✔ RenderEffect GPU activo (funciona aunque el blur nativo esté apagado en MediaTek/Transsion)",
-                    "✔ GPU RenderEffect active (works even with native blur OFF on MediaTek/Transsion)"));
+            hwBlurStatusTv.setText(t("✔ RenderEffect GPU" + (agslReady ? " + Refracción AGSL activos" : " activo") + " (Android 12–16)",
+                    "✔ GPU RenderEffect" + (agslReady ? " + AGSL Refraction active" : " active") + " (Android 12–16)"));
             hwBlurStatusTv.setTextColor(0xFF00E5FF);
         }
     }
