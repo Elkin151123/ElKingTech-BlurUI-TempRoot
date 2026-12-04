@@ -23,8 +23,11 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
@@ -38,6 +41,8 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -49,10 +54,14 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Controlador multi-página estilo iOS para QCPanelView (Controles -> Música -> Modos).
@@ -67,6 +76,130 @@ public final class IosControlCenterPager {
     private static boolean loggedNullReason = false;
     private static final Set<Class<?>> hookedScrollerClasses = new HashSet<>();
     private static WeakReference<PagerState> activePagerRef = new WeakReference<>(null);
+    private static volatile WeakReference<Object> flashlightCtrlRef = new WeakReference<>(null);
+    private static volatile WeakReference<Object> hotspotCtrlRef = new WeakReference<>(null);
+    private static final ConcurrentHashMap<String, WeakReference<Object>> qsTileMap = new ConcurrentHashMap<>();
+    private static final Interpolator IOS_EASE = (Build.VERSION.SDK_INT >= 21)
+            ? new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+            : new DecelerateInterpolator();
+
+    public static void registerFlashlightController(Object ctrl) {
+        if (ctrl != null) {
+            flashlightCtrlRef = new WeakReference<>(ctrl);
+        }
+    }
+
+    public static void registerHotspotController(Object ctrl) {
+        if (ctrl != null) {
+            hotspotCtrlRef = new WeakReference<>(ctrl);
+        }
+    }
+
+    public static void registerQsTile(String spec, Object tile) {
+        if (spec == null || spec.isEmpty() || tile == null) return;
+        qsTileMap.put(spec.toLowerCase(Locale.ROOT), new WeakReference<>(tile));
+    }
+
+    private static Object findQsTile(String... specCandidates) {
+        if (specCandidates == null) return null;
+        for (String cand : specCandidates) {
+            if (cand == null) continue;
+            WeakReference<Object> ref = qsTileMap.get(cand.toLowerCase(Locale.ROOT));
+            if (ref != null && ref.get() != null) return ref.get();
+        }
+        for (Map.Entry<String, WeakReference<Object>> e : qsTileMap.entrySet()) {
+            Object tile = (e.getValue() != null) ? e.getValue().get() : null;
+            if (tile == null) continue;
+            String key = e.getKey();
+            for (String cand : specCandidates) {
+                if (cand != null && !cand.isEmpty() && key.contains(cand.toLowerCase(Locale.ROOT))) {
+                    return tile;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean getQsTileStateActive(String... specCandidates) {
+        Object tile = findQsTile(specCandidates);
+        if (tile == null) return false;
+        try {
+            Object stateObj = callNoArg(tile, "getState");
+            if (stateObj == null) return false;
+            Object stVal = readField(stateObj, "state");
+            if (stVal instanceof Number) {
+                return ((Number) stVal).intValue() == 2; // Tile.STATE_ACTIVE
+            }
+            Object boolVal = readField(stateObj, "value");
+            if (boolVal instanceof Boolean) {
+                return (Boolean) boolVal;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static boolean invokeQsTileClick(String... specCandidates) {
+        Object tile = findQsTile(specCandidates);
+        if (tile == null) return false;
+        for (String methodName : new String[]{"click", "handleClick"}) {
+            try {
+                Method m1 = findMethodByNameAndArity(tile.getClass(), methodName, 1);
+                if (m1 != null) {
+                    m1.setAccessible(true);
+                    m1.invoke(tile, new Object[]{null});
+                    return true;
+                }
+                Method m0 = findMethodByNameAndArity(tile.getClass(), methodName, 0);
+                if (m0 != null) {
+                    m0.setAccessible(true);
+                    m0.invoke(tile);
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
+    private static Object callNoArg(Object host, String name) {
+        if (host == null) return null;
+        try {
+            Method m = findMethodByNameAndArity(host.getClass(), name, 0);
+            if (m != null) {
+                m.setAccessible(true);
+                return m.invoke(host);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean callBoolArg(Object host, String name, boolean arg) {
+        if (host == null) return false;
+        try {
+            Method m = findMethodByNameAndArity(host.getClass(), name, 1);
+            if (m != null) {
+                Class<?> pt = m.getParameterTypes()[0];
+                if (pt == boolean.class || pt == Boolean.class) {
+                    m.setAccessible(true);
+                    m.invoke(host, arg);
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static Method findMethodByNameAndArity(Class<?> cls, String name, int arity) {
+        Class<?> c = cls;
+        while (c != null && c != Object.class) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (name.equals(m.getName()) && m.getParameterTypes().length == arity) {
+                    return m;
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return null;
+    }
 
     public static boolean shouldPreventPanelIntercept(MotionEvent ev) {
         PagerState st = activePagerRef.get();
@@ -288,9 +421,12 @@ public final class IosControlCenterPager {
         TextView focusTitleTv;
         TextView modesNavHint;
         final List<ModeTileHolder> modeTiles = new ArrayList<>();
-        boolean torchGuessOn = false;
+        volatile boolean realTorchOn = false;
+        boolean torchCallbackRegistered = false;
+        String rearFlashCamId = null;
 
-        // Gestos
+        // Animación y gestos
+        int animSeq = 0;
         float downX;
         float downY;
         boolean trackingSwipe;
@@ -303,8 +439,53 @@ public final class IosControlCenterPager {
             this.density = Math.max(2.0f, ctx.getResources().getDisplayMetrics().density);
             this.cfg = cfg;
             this.isEs = isEs;
+            initTorchMonitor();
             buildOverlayViews();
             installVisibilityWatcher();
+        }
+
+        private void initTorchMonitor() {
+            try {
+                final CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+                if (cm == null) return;
+                String fallbackId = null;
+                for (String id : cm.getCameraIdList()) {
+                    CameraCharacteristics cc = cm.getCameraCharacteristics(id);
+                    Boolean hasFlash = cc.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    if (!Boolean.TRUE.equals(hasFlash)) continue;
+                    if (fallbackId == null) fallbackId = id;
+                    Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                    if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                        rearFlashCamId = id;
+                        break;
+                    }
+                }
+                if (rearFlashCamId == null) rearFlashCamId = fallbackId;
+                if (Build.VERSION.SDK_INT >= 23 && rearFlashCamId != null) {
+                    cm.registerTorchCallback(new CameraManager.TorchCallback() {
+                        @Override
+                        public void onTorchModeChanged(String cameraId, boolean enabled) {
+                            if (rearFlashCamId.equals(cameraId)) {
+                                realTorchOn = enabled;
+                                torchCallbackRegistered = true;
+                                qcPanel.post(new Runnable() {
+                                    @Override public void run() {
+                                        if (currentPage == 2) refreshModesState();
+                                    }
+                                });
+                            }
+                        }
+
+                        @Override
+                        public void onTorchModeUnavailable(String cameraId) {
+                            if (rearFlashCamId.equals(cameraId)) {
+                                realTorchOn = false;
+                            }
+                        }
+                    }, new Handler(Looper.getMainLooper()));
+                    torchCallbackRegistered = true;
+                }
+            } catch (Throwable ignored) {}
         }
 
         private boolean wasShown = false;
@@ -335,7 +516,7 @@ public final class IosControlCenterPager {
         private final class SwipeablePageLayout extends LinearLayout {
             private float pageDownY;
             private float pageDownX;
-            private boolean intercepting;
+            private boolean dragging;
 
             SwipeablePageLayout(Context context) {
                 super(context);
@@ -348,13 +529,13 @@ public final class IosControlCenterPager {
                 if (a == MotionEvent.ACTION_DOWN) {
                     pageDownX = ev.getRawX();
                     pageDownY = ev.getRawY();
-                    intercepting = false;
+                    dragging = false;
                 } else if (a == MotionEvent.ACTION_MOVE) {
                     if (!isPointInsideSlider(this, pageDownX, pageDownY)) {
                         float dy = ev.getRawY() - pageDownY;
                         float dx = ev.getRawX() - pageDownX;
-                        if (Math.abs(dy) > dp(24) && Math.abs(dy) > Math.abs(dx) * 1.25f) {
-                            intercepting = true;
+                        if (Math.abs(dy) > dp(20) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                            dragging = true;
                             return true;
                         }
                     }
@@ -369,23 +550,50 @@ public final class IosControlCenterPager {
                 if (a == MotionEvent.ACTION_DOWN) {
                     pageDownX = ev.getRawX();
                     pageDownY = ev.getRawY();
+                    dragging = false;
+                    return true;
+                } else if (a == MotionEvent.ACTION_MOVE) {
+                    float dy = ev.getRawY() - pageDownY;
+                    float dx = ev.getRawX() - pageDownX;
+                    if (!dragging && !isPointInsideSlider(this, pageDownX, pageDownY)
+                            && Math.abs(dy) > dp(20) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                        dragging = true;
+                    }
+                    if (dragging) {
+                        boolean canGoUp = (currentPage == 1 || currentPage == 2) && dy > 0;
+                        boolean canGoDown = (currentPage == 1) && dy < 0;
+                        float damped = (canGoUp || canGoDown) ? (dy * 0.45f) : (dy * 0.14f);
+                        setTranslationY(damped);
+                        float sc = 1.0f - Math.min(0.05f, Math.abs(damped) / Math.max(1f, dp(900)));
+                        setScaleX(sc);
+                        setScaleY(sc);
+                    }
                     return true;
                 } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                     float dy = ev.getRawY() - pageDownY;
                     float dx = ev.getRawX() - pageDownX;
-                    intercepting = false;
-                    if (Math.abs(dy) >= dp(58) && Math.abs(dy) > Math.abs(dx) * 1.3f) {
+                    boolean wasDragging = dragging;
+                    dragging = false;
+                    if (wasDragging && a == MotionEvent.ACTION_UP
+                            && Math.abs(dy) >= dp(56) && Math.abs(dy) > Math.abs(dx) * 1.25f) {
                         if (currentPage == 1) {
-                            if (dy < 0) switchToPage(2, true);
-                            else switchToPage(0, true);
-                            return true;
+                            if (dy < 0) {
+                                switchToPage(2, true);
+                                return true;
+                            } else {
+                                switchToPage(0, true);
+                                return true;
+                            }
                         } else if (currentPage == 2 && dy > 0) {
                             switchToPage(1, true);
                             return true;
                         }
                     }
+                    animate().translationY(0f).scaleX(1f).scaleY(1f)
+                            .setDuration(220L).setInterpolator(IOS_EASE).start();
+                    return true;
                 }
-                return intercepting || super.onTouchEvent(ev);
+                return dragging || super.onTouchEvent(ev);
             }
         }
 
@@ -669,8 +877,26 @@ public final class IosControlCenterPager {
             b.setTypeface(Typeface.DEFAULT_BOLD);
             b.setGravity(Gravity.CENTER);
             b.setClipToOutline(true);
+            attachTactilePress(b);
             b.setOnClickListener(listener);
             return b;
+        }
+
+        private void attachTactilePress(final View v) {
+            v.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View view, MotionEvent ev) {
+                    int a = ev.getActionMasked();
+                    if (a == MotionEvent.ACTION_DOWN) {
+                        view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90L)
+                                .setInterpolator(IOS_EASE).start();
+                    } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(160L)
+                                .setInterpolator(IOS_EASE).start();
+                    }
+                    return false;
+                }
+            });
         }
 
         private void addModeTile(LinearLayout row, final String key, String icon, boolean rightSpacing) {
@@ -718,6 +944,7 @@ public final class IosControlCenterPager {
 
             final ModeTileHolder holder = new ModeTileHolder(key, card, badge, statePill, titleTv, subTv);
             modeTiles.add(holder);
+            attachTactilePress(card);
             card.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { handleModeClick(holder.key); }
             });
@@ -746,6 +973,8 @@ public final class IosControlCenterPager {
                 contentScroller.setVisibility(View.VISIBLE);
                 contentScroller.setAlpha(1f);
                 contentScroller.setTranslationY(0f);
+                contentScroller.setScaleX(1f);
+                contentScroller.setScaleY(1f);
                 return;
             }
 
@@ -821,6 +1050,9 @@ public final class IosControlCenterPager {
             int prevPage = currentPage;
             currentPage = targetPage;
 
+            if (targetPage == 0 && contentScroller != null) {
+                contentScroller.scrollTo(0, 0);
+            }
             if (targetPage == 1) refreshMusicState();
             if (targetPage == 2) refreshModesState();
             refreshRailHighlight();
@@ -837,31 +1069,46 @@ public final class IosControlCenterPager {
                 return;
             }
 
+            final int seq = ++animSeq;
             boolean forward = targetPage > prevPage;
-            float shift = dp(80);
+            float shift = dp(96);
             inV.animate().cancel();
             outV.animate().cancel();
 
             inV.setVisibility(View.VISIBLE);
             inV.setAlpha(0f);
+            inV.setScaleX(0.93f);
+            inV.setScaleY(0.93f);
             inV.setTranslationY(forward ? shift : -shift);
             inV.animate()
                     .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
                     .translationY(0f)
-                    .setDuration(250L)
-                    .setInterpolator(new DecelerateInterpolator())
+                    .setDuration(300L)
+                    .setInterpolator(IOS_EASE)
+                    .withLayer()
                     .start();
 
             final View outRef = outV;
             outRef.animate()
                     .alpha(0f)
-                    .translationY(forward ? -shift * 0.65f : shift * 0.65f)
-                    .setDuration(200L)
+                    .scaleX(0.94f)
+                    .scaleY(0.94f)
+                    .translationY(forward ? -dp(68) : dp(68))
+                    .setDuration(260L)
+                    .setInterpolator(IOS_EASE)
+                    .withLayer()
                     .withEndAction(new Runnable() {
                         @Override public void run() {
+                            if (seq != animSeq && pageView(currentPage) == outRef) {
+                                return;
+                            }
                             if (pageView(currentPage) != outRef) {
                                 outRef.setVisibility(View.GONE);
                                 outRef.setTranslationY(0f);
+                                outRef.setScaleX(1f);
+                                outRef.setScaleY(1f);
                             }
                         }
                     })
@@ -869,11 +1116,14 @@ public final class IosControlCenterPager {
         }
 
         private void applyInstantPageVisibility(int page) {
+            animSeq++;
             for (int i = 0; i < 3; i++) {
                 View v = pageView(i);
                 if (v == null) continue;
                 v.animate().cancel();
                 v.setTranslationY(0f);
+                v.setScaleX(1f);
+                v.setScaleY(1f);
                 if (i == page) {
                     v.setVisibility(View.VISIBLE);
                     v.setAlpha(1f);
@@ -897,6 +1147,8 @@ public final class IosControlCenterPager {
                 if (tv == null) continue;
                 boolean sel = (i == currentPage);
                 tv.setTextColor(sel ? 0xFF00E5FF : 0x77FFFFFF);
+                tv.animate().scaleX(sel ? 1.08f : 0.92f).scaleY(sel ? 1.08f : 0.92f)
+                        .setDuration(180L).setInterpolator(IOS_EASE).start();
                 if (sel) {
                     GradientDrawable gd = new GradientDrawable();
                     gd.setColor(0x3000E5FF);
@@ -1096,9 +1348,8 @@ public final class IosControlCenterPager {
             boolean airOn = isAirplaneEnabled();
             boolean dndOn = isDndEnabled();
             int ringer = getRingerModeSafe();
-            boolean hotspotOn = isQsTileChecked(qcPanel, "punto de acceso", "hotspot", "zona");
-            boolean torchChecked = isQsTileChecked(qcPanel, "linterna", "flashlight", "torch");
-            boolean torchOn = torchChecked || torchGuessOn;
+            boolean torchOn = isTorchEnabled();
+            boolean hotspotOn = isHotspotEnabled();
 
             for (ModeTileHolder h : modeTiles) {
                 switch (h.key) {
@@ -1155,25 +1406,35 @@ public final class IosControlCenterPager {
         }
 
         private void handleModeClick(String key) {
+            long delayMs1 = 260L;
+            long delayMs2 = 750L;
             switch (key) {
                 case "wifi":
-                    if (!clickNativeQsTile(qcPanel, "wi-fi", "wifi", "internet", "espongebob")) {
+                    if (!invokeQsTileClick("wifi", "internet")
+                            && !clickNativeQsTile(contentScroller, "wi-fi", "wifi", "internet", "wlan")) {
                         openSettingsPanel(Settings.Panel.ACTION_WIFI);
                     }
                     break;
                 case "data":
-                    clickNativeQsTile(qcPanel, "datos", "mobile data", "claro", "sim", "red");
+                    if (!invokeQsTileClick("cell", "mobiledata", "data")
+                            && !clickNativeQsTile(contentScroller, "datos", "mobile data", "sim", "red")) {
+                        openSettingsPanel(Settings.ACTION_DATA_ROAMING_SETTINGS);
+                    }
                     break;
                 case "bt":
-                    if (!clickNativeQsTile(qcPanel, "bluetooth")) {
+                    if (!invokeQsTileClick("bt", "bluetooth")
+                            && !clickNativeQsTile(contentScroller, "bluetooth")) {
                         openSettingsPanel(Settings.ACTION_BLUETOOTH_SETTINGS);
                     }
                     break;
                 case "airplane":
-                    clickNativeQsTile(qcPanel, "avión", "avion", "airplane");
+                    if (!invokeQsTileClick("airplane")) {
+                        clickNativeQsTile(contentScroller, "avión", "avion", "airplane");
+                    }
                     break;
                 case "dnd":
-                    if (!clickNativeQsTile(qcPanel, "no molestar", "do not disturb")) {
+                    if (!invokeQsTileClick("dnd")
+                            && !clickNativeQsTile(contentScroller, "no molestar", "do not disturb")) {
                         toggleDndFallback();
                     }
                     break;
@@ -1181,19 +1442,21 @@ public final class IosControlCenterPager {
                     cycleRingerMode();
                     break;
                 case "torch":
-                    if (!clickNativeQsTile(qcPanel, "linterna", "flashlight", "torch")) {
-                        toggleTorchFallback();
-                    } else {
-                        torchGuessOn = !torchGuessOn;
-                    }
+                    toggleTorch();
+                    delayMs2 = 650L;
                     break;
                 case "hotspot":
-                    clickNativeQsTile(qcPanel, "punto de acceso", "hotspot", "zona");
+                    toggleHotspot();
+                    delayMs1 = 350L;
+                    delayMs2 = 950L;
                     break;
             }
             qcPanel.postDelayed(new Runnable() {
                 @Override public void run() { refreshModesState(); }
-            }, 340L);
+            }, delayMs1);
+            qcPanel.postDelayed(new Runnable() {
+                @Override public void run() { refreshModesState(); }
+            }, delayMs2);
         }
 
         private boolean isWifiEnabled() {
@@ -1274,6 +1537,124 @@ public final class IosControlCenterPager {
             } catch (Throwable ignored) {}
         }
 
+        private boolean isTorchEnabled() {
+            Object fc = flashlightCtrlRef.get();
+            if (fc != null) {
+                Object res = callNoArg(fc, "isEnabled");
+                if (res instanceof Boolean) return (Boolean) res;
+            }
+            if (torchCallbackRegistered) return realTorchOn;
+            if (getQsTileStateActive("flashlight", "torch")) return true;
+            return isQsTileChecked(contentScroller, "linterna", "flashlight", "torch");
+        }
+
+        private void toggleTorch() {
+            boolean target = !isTorchEnabled();
+            Object fc = flashlightCtrlRef.get();
+            if (fc != null && callBoolArg(fc, "setFlashlight", target)) {
+                realTorchOn = target;
+                return;
+            }
+            if (invokeQsTileClick("flashlight", "torch")) {
+                realTorchOn = target;
+                return;
+            }
+            if (clickNativeQsTile(contentScroller, "linterna", "flashlight", "torch")) {
+                realTorchOn = target;
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 23 && rearFlashCamId != null) {
+                try {
+                    CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+                    if (cm != null) {
+                        cm.setTorchMode(rearFlashCamId, target);
+                        realTorchOn = target;
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            toggleTorchFallback();
+        }
+
+        private boolean isHotspotEnabled() {
+            Object hc = hotspotCtrlRef.get();
+            if (hc != null) {
+                Object res = callNoArg(hc, "isHotspotEnabled");
+                if (res instanceof Boolean) return (Boolean) res;
+            }
+            try {
+                WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    Object apEnabled = callNoArg(wm, "isWifiApEnabled");
+                    if (apEnabled instanceof Boolean) return (Boolean) apEnabled;
+                    Object apState = callNoArg(wm, "getWifiApState");
+                    if (apState instanceof Number) {
+                        int st = ((Number) apState).intValue();
+                        if (st == 13 || st == 12) return true;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (getQsTileStateActive("hotspot", "tether", "ap")) return true;
+            return isQsTileChecked(contentScroller, "punto de acceso", "hotspot", "zona", "compartir");
+        }
+
+        private void toggleHotspot() {
+            boolean target = !isHotspotEnabled();
+            Object hc = hotspotCtrlRef.get();
+            if (hc != null && callBoolArg(hc, "setHotspotEnabled", target)) {
+                return;
+            }
+            if (invokeQsTileClick("hotspot", "tether", "ap")) {
+                return;
+            }
+            if (toggleTetheringReflect(target)) {
+                return;
+            }
+            if (clickNativeQsTile(contentScroller, "punto de acceso", "hotspot", "zona", "compartir")) {
+                return;
+            }
+            openSettingsPanel("android.settings.TETHER_SETTINGS");
+        }
+
+        private boolean toggleTetheringReflect(boolean enable) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    if (enable) {
+                        for (Method m : cm.getClass().getMethods()) {
+                            if ("startTethering".equals(m.getName()) && m.getParameterTypes().length >= 3) {
+                                Class<?>[] pts = m.getParameterTypes();
+                                if (pts[0] == int.class) {
+                                    Object[] args = new Object[pts.length];
+                                    args[0] = 0; // TETHERING_WIFI
+                                    args[1] = false;
+                                    m.invoke(cm, args);
+                                    return true;
+                                }
+                            }
+                        }
+                    } else {
+                        Method m = findMethodByNameAndArity(cm.getClass(), "stopTethering", 1);
+                        if (m != null) {
+                            m.invoke(cm, 0);
+                            return true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+            try {
+                Object tm = ctx.getSystemService("tethering");
+                if (tm != null && !enable) {
+                    Method m = findMethodByNameAndArity(tm.getClass(), "stopTethering", 1);
+                    if (m != null) {
+                        m.invoke(tm, 0);
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return false;
+        }
+
         private void toggleTorchFallback() {
             try {
                 CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
@@ -1281,8 +1662,8 @@ public final class IosControlCenterPager {
                 for (String camId : cm.getCameraIdList()) {
                     Boolean hasFlash = cm.getCameraCharacteristics(camId).get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
                     if (Boolean.TRUE.equals(hasFlash)) {
-                        torchGuessOn = !torchGuessOn;
-                        cm.setTorchMode(camId, torchGuessOn);
+                        realTorchOn = !realTorchOn;
+                        cm.setTorchMode(camId, realTorchOn);
                         return;
                     }
                 }
@@ -1354,6 +1735,15 @@ public final class IosControlCenterPager {
         View tile = findMatchingQsTile(root, keywords);
         if (tile == null) return false;
         try {
+            if (tile.isClickable() && tile.performClick()) {
+                return true;
+            }
+            if (tile instanceof ViewGroup) {
+                View inner = findFirstClickableChild((ViewGroup) tile);
+                if (inner != null && inner.performClick()) {
+                    return true;
+                }
+            }
             tile.performClick();
             return true;
         } catch (Throwable ignored) {
@@ -1361,17 +1751,30 @@ public final class IosControlCenterPager {
         }
     }
 
+    private static View findFirstClickableChild(ViewGroup vg) {
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View c = vg.getChildAt(i);
+            if (c.getVisibility() == View.VISIBLE && c.isClickable()) return c;
+            if (c instanceof ViewGroup) {
+                View nested = findFirstClickableChild((ViewGroup) c);
+                if (nested != null) return nested;
+            }
+        }
+        return null;
+    }
+
     private static boolean isQsTileChecked(View root, String... keywords) {
         View tile = findMatchingQsTile(root, keywords);
         if (tile instanceof android.widget.Checkable) {
             return ((android.widget.Checkable) tile).isChecked();
         }
+        if (tile != null && tile.isSelected()) return true;
         return false;
     }
 
     private static View findMatchingQsTile(View v, String... keywords) {
-        if (v == null || v.getTag(TAG_PAGER_STATE) != null && !(v instanceof ViewGroup)) return null;
-        if (v instanceof ViewGroup && isClickableTile(v)) {
+        if (v == null || (v.getTag(TAG_PAGER_STATE) != null && !(v instanceof ViewGroup))) return null;
+        if (v instanceof ViewGroup && isTileContainer(v)) {
             if (subtreeContainsKeyword(v, keywords)) {
                 return v;
             }
@@ -1388,13 +1791,13 @@ public final class IosControlCenterPager {
         return null;
     }
 
-    private static boolean isClickableTile(View v) {
+    private static boolean isTileContainer(View v) {
         String name = v.getClass().getName();
-        return v.isClickable() && (v instanceof android.widget.Switch
-                || name.contains("QsItem")
+        return name.contains("QsItem")
                 || name.contains("QSTile")
                 || name.contains("PluginQs")
-                || name.contains("TileView"));
+                || name.contains("TileView")
+                || (v.isClickable() && v instanceof android.widget.Switch);
     }
 
     private static boolean subtreeContainsKeyword(View v, String... keywords) {

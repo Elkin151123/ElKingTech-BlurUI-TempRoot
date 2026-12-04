@@ -24,6 +24,7 @@ import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.Space;
 import com.elkingtech.blurui.BlurPrefs;
+import com.elkingtech.blurui.RomDetector;
 import com.elkingtech.blurui.glass.LiquidGlassRenderer;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -73,8 +74,19 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     private WeakReference<Activity> topActivityRef = new WeakReference<>(null);
     private final WeakHashMap<Dialog, View> dialogDecorMap = new WeakHashMap<>();
     private final WeakHashMap<View, Integer> decorRefCount = new WeakHashMap<>();
+    private final WeakHashMap<Object, Integer> styledVolumeSig = new WeakHashMap<>();
     private final Set<String> hookedPackages = new HashSet<>();
     private final ConcurrentHashMap<String, Field> fieldCache = new ConcurrentHashMap<>();
+
+    private volatile LiquidGlassRenderer.Config cachedCfg;
+    private volatile int cachedCfgSig = Integer.MIN_VALUE;
+    private volatile float cachedCfgDensity = -1f;
+    private final ThreadLocal<RectF> scratchRect = new ThreadLocal<RectF>() {
+        @Override
+        protected RectF initialValue() {
+            return new RectF();
+        }
+    };
 
     private final ThreadLocal<Boolean> inNotifDraw = new ThreadLocal<>();
     private final ThreadLocal<Boolean> inMediaDraw = new ThreadLocal<>();
@@ -104,11 +116,18 @@ public class BlurMainHook implements IXposedHookLoadPackage {
 
         final ClassLoader cl = lpparam.classLoader;
         final boolean isSystemUi = "com.android.systemui".equals(pkg);
-        final boolean isTranssionUi = isSystemUi && (XposedHelpers.findClassIfExists(
+        final boolean hasTranDepthController = isSystemUi && (XposedHelpers.findClassIfExists(
                 "com.transsion.systemui.blur.TranDepthController", cl) != null);
+        final boolean isTranssionUi = isSystemUi && (hasTranDepthController
+                || RomDetector.isTranssionRom()
+                || XposedHelpers.findClassIfExists("com.transsion.utils.LiquidGlassShadow", cl) != null
+                || XposedHelpers.findClassIfExists("com.transsion.systemui.controlcenter.QCPanelView", cl) != null
+                || XposedHelpers.findClassIfExists("com.transsion.systemui.widget.TrSeekbar", cl) != null);
 
-        String loadMsg = "Loaded v2.1.0 in " + pkg + " (prefsReady=" + (prefs != null)
-                + ", transsion=" + isTranssionUi + ")";
+        String loadMsg = "Loaded v2.2.0-beta.2 in " + pkg + " [" + RomDetector.getSummary()
+                + ", prefsReady=" + (prefs != null)
+                + ", transsion=" + isTranssionUi
+                + ", depthCtrl=" + hasTranDepthController + "]";
         Log.i(TAG, loadMsg);
         XposedBridge.log("[" + TAG + "] " + loadMsg);
 
@@ -121,11 +140,13 @@ public class BlurMainHook implements IXposedHookLoadPackage {
 
         if (isSystemUi) {
             hookSystemUiBlur(cl, isTranssionUi);
-            hookSystemUiLiquidGlass(cl, isTranssionUi);
+            hookSystemUiLiquidGlass(cl, isTranssionUi, hasTranDepthController);
+        } else {
+            // Nunca enganchar Dialog/Activity dentro de SystemUI para evitar congelamientos
+            // o cierres de SystemUI en PiP/Volumen sobre XOS 13-16 y HiOS.
+            hookActivityLifecycle();
+            hookDialogLifecycle();
         }
-
-        hookActivityLifecycle();
-        hookDialogLifecycle();
     }
 
     private void reloadPrefs(boolean force) {
@@ -164,8 +185,25 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     }
 
     private LiquidGlassRenderer.Config currentConfig(float density) {
-        return new LiquidGlassRenderer.Config(
-                glassStyle, blurRadius, refractionPct, reflectionPct, rimPct, shadowPct, density);
+        float d = (density > 0f) ? density : 3.0f;
+        int rawSig = glassStyle;
+        rawSig = rawSig * 31 + blurRadius;
+        rawSig = rawSig * 31 + refractionPct;
+        rawSig = rawSig * 31 + reflectionPct;
+        rawSig = rawSig * 31 + rimPct;
+        rawSig = rawSig * 31 + shadowPct;
+        rawSig = rawSig * 31 + Math.round(d * 100f);
+
+        LiquidGlassRenderer.Config c = cachedCfg;
+        if (c != null && cachedCfgSig == rawSig && Math.abs(cachedCfgDensity - d) < 0.005f) {
+            return c;
+        }
+        c = new LiquidGlassRenderer.Config(
+                glassStyle, blurRadius, refractionPct, reflectionPct, rimPct, shadowPct, d);
+        cachedCfg = c;
+        cachedCfgSig = rawSig;
+        cachedCfgDensity = d;
+        return c;
     }
 
     private float effectiveDimAmount() {
@@ -289,7 +327,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
     }
 
-    private void hookSystemUiLiquidGlass(ClassLoader cl, boolean isTranssionUi) {
+    private void hookSystemUiLiquidGlass(ClassLoader cl, boolean isTranssionUi, final boolean hasTranDepthController) {
         // 1. Etiqueta de hilo para distinguir el reproductor multimedia de los tiles
         try {
             Class<?> mediaViewCls = XposedHelpers.findClassIfExists(
@@ -337,7 +375,8 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                     if (tw < 12f || tw > w) tw = w;
                                     float halfW = tw * 0.5f;
                                     float cx = w * 0.5f;
-                                    RectF pill = new RectF(cx - halfW, 0f, cx + halfW, h);
+                                    RectF pill = scratchRect.get();
+                                    pill.set(cx - halfW, 0f, cx + halfW, h);
                                     LiquidGlassRenderer.drawGlassSurface(
                                             canvas, pill, halfW, currentConfig(safeDensity(sb)), false);
                                 }
@@ -385,6 +424,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         if (isTranssionUi) {
             hookIosMultiPageControlCenter(cl);
         }
+        hookSystemUiControllersAndTiles(cl);
 
         // 3. Sliders verticales de Brillo y Volumen en Centro de Control (SeekLayout)
         try {
@@ -431,7 +471,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             reloadPrefs(false);
                             if (param.thisObject == null) return;
                             if (enabled && volumeGlass) {
-                                styleVolumeDialog(param.thisObject, isTranssionUi);
+                                styleVolumeDialog(param.thisObject, isTranssionUi, hasTranDepthController);
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -486,6 +526,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
 
         // 2. Panel expandido de 4 sliders de volumen (TrExtensionVolumeView)
+        final int TAG_EXT_VOL_SIG = 0x7E10B202;
         try {
             Class<?> extVolCls = XposedHelpers.findClassIfExists(
                     "com.android.systemui.volume.TrExtensionVolumeView", cl);
@@ -498,15 +539,21 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             if (!(param.thisObject instanceof View)) return;
                             View ev = (View) param.thisObject;
                             if (!enabled || !volumeGlass) {
+                                ev.setTag(TAG_EXT_VOL_SIG, null);
                                 clearGlassForeground(ev);
                                 return;
                             }
                             float density = safeDensity(ev);
                             LiquidGlassRenderer.Config cfg = currentConfig(density);
+                            int sig = cfg.signature() ^ (ev.getWidth() * 10007) ^ (ev.getHeight() * 31);
+                            if (Integer.valueOf(sig).equals(ev.getTag(TAG_EXT_VOL_SIG))) {
+                                return;
+                            }
+                            ev.setTag(TAG_EXT_VOL_SIG, sig);
                             float cornerPx = 28f * density;
-                            ev.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerPx, true));
+                            // Nunca sobrescribir setBackground() en TranSystemUI (evita ClassCastException en XOS 16.3)
                             ev.setClipToOutline(true);
-                            applyGlassForeground(ev, cfg, cornerPx, false);
+                            applyGlassForeground(ev, cfg, cornerPx, true);
                         } catch (Throwable ignored) {}
                     }
                 };
@@ -519,9 +566,90 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
     }
 
+    private void hookSystemUiControllersAndTiles(ClassLoader cl) {
+        for (String flashClsName : new String[]{
+                "com.android.systemui.statusbar.policy.FlashlightControllerImpl",
+                "com.transsion.systemui.statusbar.policy.TrFlashlightControllerImpl"}) {
+            try {
+                Class<?> flashCls = XposedHelpers.findClassIfExists(flashClsName, cl);
+                if (flashCls != null) {
+                    XC_MethodHook flashHook = new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.thisObject != null) {
+                                    IosControlCenterPager.registerFlashlightController(param.thisObject);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    };
+                    try { XposedBridge.hookAllConstructors(flashCls, flashHook); } catch (Throwable ignored) {}
+                    try { XposedBridge.hookAllMethods(flashCls, "setFlashlight", flashHook); } catch (Throwable ignored) {}
+                    try { XposedBridge.hookAllMethods(flashCls, "isEnabled", flashHook); } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        for (String hotspotClsName : new String[]{
+                "com.android.systemui.statusbar.policy.HotspotControllerImpl",
+                "com.transsion.systemui.statusbar.policy.TrHotspotControllerImpl"}) {
+            try {
+                Class<?> hotspotCls = XposedHelpers.findClassIfExists(hotspotClsName, cl);
+                if (hotspotCls != null) {
+                    XC_MethodHook hotspotHook = new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.thisObject != null) {
+                                    IosControlCenterPager.registerHotspotController(param.thisObject);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    };
+                    try { XposedBridge.hookAllConstructors(hotspotCls, hotspotHook); } catch (Throwable ignored) {}
+                    try { XposedBridge.hookAllMethods(hotspotCls, "setHotspotEnabled", hotspotHook); } catch (Throwable ignored) {}
+                    try { XposedBridge.hookAllMethods(hotspotCls, "isHotspotEnabled", hotspotHook); } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            Class<?> tileCls = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.qs.tileimpl.QSTileImpl", cl);
+            if (tileCls != null) {
+                XC_MethodHook tileHook = new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            Object tile = param.thisObject;
+                            if (tile == null) return;
+                            String spec = null;
+                            try {
+                                Object s = XposedHelpers.callMethod(tile, "getTileSpec");
+                                if (s instanceof String) spec = (String) s;
+                            } catch (Throwable ignored) {}
+                            if (spec == null || spec.isEmpty()) {
+                                Object f = getFieldTyped(tile, "mTileSpec", String.class);
+                                if (f instanceof String) spec = (String) f;
+                            }
+                            if (spec != null && !spec.isEmpty()) {
+                                IosControlCenterPager.registerQsTile(spec, tile);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                };
+                for (String m : new String[]{"setTileSpec", "refreshState", "handleRefreshState"}) {
+                    try {
+                        XposedBridge.hookAllMethods(tileCls, m, tileHook);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void drawShadowGlassOverlay(Object shadowObj, Canvas canvas) {
         RectF rectClip = getFieldTyped(shadowObj, "rectClip", RectF.class);
-        RectF targetRect = new RectF();
+        RectF targetRect = scratchRect.get();
         if (rectClip != null && rectClip.width() >= 8f && rectClip.height() >= 8f) {
             targetRect.set(rectClip);
         } else {
@@ -710,39 +838,53 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         if (radii != null && radii.length > 0 && radii[0] > 1f) {
             radius = radii[0];
         }
-        RectF rect = new RectF(0f, clipTop, w, bottom);
+        RectF rect = scratchRect.get();
+        rect.set(0f, clipTop, w, bottom);
         LiquidGlassRenderer.drawGlassSurface(canvas, rect, radius, currentConfig(density), true);
     }
 
-    private void styleVolumeDialog(Object volImpl, boolean isTranssionUi) {
-        try {
-            setBoolField(volImpl, "mUseBackgroundBlur", true);
-        } catch (Throwable ignored) {}
+    private void styleVolumeDialog(Object volImpl, boolean isTranssionUi, boolean hasTranDepthController) {
+        int volSig = blurRadius * 31 + currentConfig(3.0f).signature() ^ (isTranssionUi ? 1 : 0);
+        boolean windowAlreadyStyled;
+        synchronized (styledVolumeSig) {
+            Integer prev = styledVolumeSig.get(volImpl);
+            windowAlreadyStyled = (prev != null && prev == volSig);
+            if (!windowAlreadyStyled) {
+                styledVolumeSig.put(volImpl, volSig);
+            }
+        }
 
-        Window w = getFieldTyped(volImpl, "mWindow", Window.class);
-        if (w != null && Build.VERSION.SDK_INT >= 31) {
+        // Aplicar flags de Window SOLO una vez por diálogo/configuración (nunca en cada pulsación de volumen)
+        // y evitar sobrescribir Window blur si TranDepthController ya gestiona el desenfoque nativo.
+        if (!windowAlreadyStyled && !(isTranssionUi && hasTranDepthController)) {
             try {
-                w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                WindowManager.LayoutParams lp = w.getAttributes();
-                if (lp != null) {
-                    lp.setBlurBehindRadius(blurRadius);
-                    w.setAttributes(lp);
-                }
-                w.setBackgroundBlurRadius(blurRadius);
+                setBoolField(volImpl, "mUseBackgroundBlur", true);
             } catch (Throwable ignored) {}
+
+            Window w = getFieldTyped(volImpl, "mWindow", Window.class);
+            if (w != null && Build.VERSION.SDK_INT >= 31) {
+                try {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                    WindowManager.LayoutParams lp = w.getAttributes();
+                    if (lp != null) {
+                        lp.setBlurBehindRadius(blurRadius);
+                        w.setAttributes(lp);
+                    }
+                    w.setBackgroundBlurRadius(blurRadius);
+                } catch (Throwable ignored) {}
+            }
         }
 
         if (isTranssionUi) {
-            // En TranSystemUI el slider único usa TrSeekbar.mLiquidGlassShadow (1:1 con EdgeDragHandler, cero deformación);
-            // aplicamos Liquid Glass dedicado al panel expandido de 4 sliders (TrExtensionVolumeView).
+            // En TranSystemUI el slider único usa TrSeekbar.mLiquidGlassShadow;
+            // aplicamos Liquid Glass solo como foreground sobre mExtendView sin reemplazar su fondo nativo.
             View extendView = getFieldTyped(volImpl, "mExtendView", View.class);
             if (extendView != null) {
                 float density = safeDensity(extendView);
                 LiquidGlassRenderer.Config cfg = currentConfig(density);
                 float cornerPx = 28f * density;
-                extendView.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, cornerPx, true));
                 extendView.setClipToOutline(true);
-                applyGlassForeground(extendView, cfg, cornerPx, false);
+                applyGlassForeground(extendView, cfg, cornerPx, true);
             }
             return;
         }
@@ -753,9 +895,8 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         if (target != null) {
             float density = safeDensity(target);
             LiquidGlassRenderer.Config cfg = currentConfig(density);
-            target.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(cfg, -1f, true));
             target.setClipToOutline(true);
-            applyGlassForeground(target, cfg, -1f, false);
+            applyGlassForeground(target, cfg, -1f, true);
         }
     }
 

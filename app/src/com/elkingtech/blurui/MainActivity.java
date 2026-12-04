@@ -28,12 +28,16 @@ import com.elkingtech.blurui.glass.LiquidGlassRenderer;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    private static final String APP_VERSION = "2.2.0-beta.1";
+    private static final String APP_VERSION = "2.2.0-beta.2";
+    private static final String TELEGRAM_CHANNEL_URL = "https://t.me/ElKingTechSolutions";
+    private static final String PAYPAL_DONATE_URL = "https://paypal.me/elkin1511";
+    private static final String DIRECT_CONTACT_URL = "https://t.me/ELKING1511";
     private boolean isEs = true;
     private SharedPreferences prefs;
     private ScrollView rootScroll;
     private TextView xposedStatusTv;
     private TextView hwBlurStatusTv;
+    private TextView romInfoTv;
     private LiquidGlassPreviewView previewView;
     private final TextView[] styleButtons = new TextView[3];
     private LinearLayout updateCard;
@@ -244,6 +248,13 @@ public class MainActivity extends Activity {
         hwBlurStatusTv.setTextSize(12f);
         hwBlurStatusTv.setPadding(0, dp(4), 0, 0);
         statusCard.addView(hwBlurStatusTv);
+
+        romInfoTv = new TextView(this);
+        romInfoTv.setTextColor(0xFFD4AF37);
+        romInfoTv.setTextSize(12f);
+        romInfoTv.setTypeface(Typeface.DEFAULT_BOLD);
+        romInfoTv.setPadding(0, dp(5), 0, 0);
+        statusCard.addView(romInfoTv);
 
         TextView scopeHintTv = new TextView(this);
         scopeHintTv.setText(t(
@@ -471,24 +482,99 @@ public class MainActivity extends Activity {
         });
         ghActionRow.addView(bugBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        LinearLayout communityRow = new LinearLayout(this);
+        communityRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        crLp.topMargin = dp(10);
+        root.addView(communityRow, crLp);
+
         TextView tgBtn = new TextView(this);
-        tgBtn.setText(t("Canal Oficial Telegram (@ElKingTechSolutions)", "Official Telegram Channel (@ElKingTechSolutions)"));
-        tgBtn.setTextColor(0xFFD4AF37);
-        tgBtn.setTextSize(13f);
+        tgBtn.setText(t("Canal @ElKingTechSolutions", "Telegram Channel"));
+        tgBtn.setTextColor(0xFF00E5FF);
+        tgBtn.setTextSize(12.5f);
         tgBtn.setTypeface(Typeface.DEFAULT_BOLD);
         tgBtn.setGravity(Gravity.CENTER);
-        tgBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
-        tgBtn.setBackground(pillBtnBg(0xFF151E2E, 0x88D4AF37));
-        LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tgLp.topMargin = dp(10);
+        tgBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
+        tgBtn.setBackground(pillBtnBg(0xFF151E2E, 0x8800E5FF));
         tgBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openUrl("https://t.me/ElKingTechSolutions");
+                openUrl(TELEGRAM_CHANNEL_URL);
             }
         });
-        root.addView(tgBtn, tgLp);
+        LinearLayout.LayoutParams tgColLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tgColLp.rightMargin = dp(8);
+        communityRow.addView(tgBtn, tgColLp);
+
+        TextView donateBtn = new TextView(this);
+        donateBtn.setText(t("☕ Donar / Café", "☕ Buy a Coffee"));
+        donateBtn.setTextColor(0xFFFFD54F);
+        donateBtn.setTextSize(12.5f);
+        donateBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        donateBtn.setGravity(Gravity.CENTER);
+        donateBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
+        donateBtn.setBackground(pillBtnBg(0x28D4AF37, 0xAAD4AF37));
+        donateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openUrl(PAYPAL_DONATE_URL);
+            }
+        });
+        communityRow.addView(donateBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 7. Mini-banner limpio de Soporte y Proyectos
+        LinearLayout supportBanner = new LinearLayout(this);
+        supportBanner.setOrientation(LinearLayout.VERTICAL);
+        supportBanner.setBackground(cardBg(0x66D4AF37));
+        supportBanner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sbLp.topMargin = dp(12);
+
+        TextView sbTag = new TextView(this);
+        sbTag.setText(t("ELKING TECH SOLUTIONS • SOPORTE & PROYECTOS", "ELKING TECH SOLUTIONS • SUPPORT & PROJECTS"));
+        sbTag.setTextColor(0xFFD4AF37);
+        sbTag.setTextSize(10.5f);
+        sbTag.setTypeface(Typeface.DEFAULT_BOLD);
+        supportBanner.addView(sbTag);
+
+        TextView sbTitle = new TextView(this);
+        sbTitle.setText(t("¿Necesitas soporte o tienes algún proyecto en mente?",
+                "Need support or have a project in mind?"));
+        sbTitle.setTextColor(Color.WHITE);
+        sbTitle.setTextSize(13.5f);
+        sbTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        sbTitle.setPadding(0, dp(4), 0, dp(2));
+        supportBanner.addView(sbTitle);
+
+        TextView sbSub = new TextView(this);
+        sbSub.setText(t("Apps a medida • Módulos Android • Desbrick remoto AMT",
+                "Custom Apps • Android Modules • Remote AMT Unbrick"));
+        sbSub.setTextColor(0xFFA9C0D8);
+        sbSub.setTextSize(11.5f);
+        sbSub.setPadding(0, 0, 0, dp(10));
+        supportBanner.addView(sbSub);
+
+        TextView sbCta = new TextView(this);
+        sbCta.setText(t("ESCRÍBENOS / CONTACT US →", "CONTACT US →"));
+        sbCta.setTextColor(0xFF00E5FF);
+        sbCta.setTextSize(12f);
+        sbCta.setTypeface(Typeface.DEFAULT_BOLD);
+        sbCta.setGravity(Gravity.CENTER);
+        sbCta.setPadding(dp(10), dp(9), dp(10), dp(9));
+        sbCta.setBackground(pillBtnBg(0x2200E5FF, 0x8800E5FF));
+        supportBanner.addView(sbCta);
+
+        View.OnClickListener openContact = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openUrl(DIRECT_CONTACT_URL);
+            }
+        };
+        supportBanner.setOnClickListener(openContact);
+        sbCta.setOnClickListener(openContact);
+        root.addView(supportBanner, sbLp);
 
         setContentView(rootScroll);
     }
@@ -776,9 +862,12 @@ public class MainActivity extends Activity {
                     "✔ Native blur + GPU RenderEffect" + (agslReady ? " + AGSL active" : " active")));
             hwBlurStatusTv.setTextColor(0xFF00E5FF);
         } else {
-            hwBlurStatusTv.setText(t("✔ RenderEffect GPU" + (agslReady ? " + Refracción AGSL activos" : " activo") + " (Android 12–16)",
-                    "✔ GPU RenderEffect" + (agslReady ? " + AGSL Refraction active" : " active") + " (Android 12–16)"));
+            hwBlurStatusTv.setText(t("✔ RenderEffect GPU" + (agslReady ? " + Refracción AGSL activos" : " activo") + " (Android 13–16)",
+                    "✔ GPU RenderEffect" + (agslReady ? " + AGSL Refraction active" : " active") + " (Android 13–16)"));
             hwBlurStatusTv.setTextColor(0xFF00E5FF);
+        }
+        if (romInfoTv != null) {
+            romInfoTv.setText(t("Sistema detectado: ", "Detected OS: ") + RomDetector.getSummary());
         }
     }
 }
