@@ -5,56 +5,203 @@ import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Insets;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.elkingtech.blurui.compat.ApiCompat;
+import com.elkingtech.blurui.diag.DiagnosticReportExporter;
+import com.elkingtech.blurui.diag.ElKingDiagLogger;
+import com.elkingtech.blurui.glass.GravitySpecularController;
+import com.elkingtech.blurui.glass.LiquidGlassBackdropHost;
+import com.elkingtech.blurui.glass.LiquidGlassMasterShader;
 import com.elkingtech.blurui.glass.LiquidGlassRenderer;
+import com.elkingtech.blurui.glass.ThermalGlassGovernor;
+import com.elkingtech.blurui.i18n.UiStrings;
+import com.elkingtech.blurui.motion.MotionDirector;
+import com.elkingtech.blurui.ui.LiquidGlassDockView;
+import com.elkingtech.blurui.ui.LiquidGlassSegmentedView;
+import com.elkingtech.blurui.ui.LiquidGlassSliderView;
+import com.elkingtech.blurui.ui.LiquidGlassSwitchView;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    private static final String APP_VERSION = "2.2.0-beta.2";
+    private static final String APP_VERSION = "2.2.0-beta.10";
     private static final String TELEGRAM_CHANNEL_URL = "https://t.me/ElKingTechSolutions";
     private static final String PAYPAL_DONATE_URL = "https://paypal.me/elkin1511";
     private static final String DIRECT_CONTACT_URL = "https://t.me/ELKING1511";
+    private static final String STATE_ACTIVE_TAB = "active_tab";
+
+    // Paleta de tokens alineada con code.html (Dark AMOLED / Liquid Glass)
+    private static final int COL_BG = 0xFF05080F;
+    private static final int COL_PRIMARY = 0xFF00E5FF;
+    private static final int COL_ON_PRIMARY = 0xFF001F24;
+    private static final int COL_PRIMARY_CONTAINER = 0xFF00363D;
+    private static final int COL_SECONDARY = 0xFFD4AF37;
+    private static final int COL_SECONDARY_CONTAINER = 0xFF3C2F00;
+    private static final int COL_SURFACE_LOW = 0xFF0C1420;
+    private static final int COL_SURFACE_CARD = 0xB80C1420;
+    private static final int COL_SURFACE_CONTAINER = 0xFF121B2B;
+    private static final int COL_SURFACE_HIGH = 0xFF192438;
+    private static final int COL_ON_SURFACE = 0xFFECF0FF;
+    private static final int COL_ON_SURFACE_VARIANT = 0xFFA5ABBC;
+    private static final int COL_OUTLINE = 0xFF2A3548;
+    private static final int COL_OUTLINE_VARIANT = 0xFF1D2738;
+    private static final int COL_SUCCESS = 0xFF22C55E;
+    private static final int COL_ERROR = 0xFFDE3730;
+    private static final int COL_ERROR_CONTAINER = 0xFF410002;
+    private static final int COL_ON_ERROR_CONTAINER = 0xFFFFB4AB;
+    private static final int COL_DOCK_FILL = 0xE00A111E;
+
+    private static final int TAB_STUDIO = 0;
+    private static final int TAB_SURFACES = 1;
+    private static final int TAB_OPTICS = 2;
+    private static final int TAB_SYSTEM = 3;
+
     private boolean isEs = true;
+    private String langPref = UiStrings.LANG_AUTO;
+    private String langCode = UiStrings.LANG_ES;
+    private int activeTab = TAB_STUDIO;
     private SharedPreferences prefs;
+
+    // Contenedores raíz y navegación por pestañas
+    private FrameLayout rootContainer;
     private ScrollView rootScroll;
+    private LinearLayout contentCol;
+    private FrameLayout dockWrapper;
+    private LiquidGlassDockView dockView;
+    private LiquidGlassBackdropHost dockBackdropHost;
+    private final LinearLayout[] tabPanels = new LinearLayout[4];
+
+    // Vistas de estado y vista previa
     private TextView xposedStatusTv;
     private TextView hwBlurStatusTv;
     private TextView romInfoTv;
+    private TextView thermalBadgeTv;
+    private TextView thermalDescTv;
+    private TextView headerSubtitleTv;
     private LiquidGlassPreviewView previewView;
-    private final TextView[] styleButtons = new TextView[3];
+    private GravitySpecularController gravityController;
+    private ThermalGlassGovernor thermalGovernor;
+    private LiquidGlassSegmentedView styleSegmented;
+    private LiquidGlassSegmentedView routeSegmented;
     private LinearLayout updateCard;
     private TextView updateTitleTv;
     private TextView updateBodyTv;
     private String pendingDownloadUrl;
 
+    private final ThermalGlassGovernor.Listener thermalListener =
+            new ThermalGlassGovernor.Listener() {
+                @Override
+                public void onThermalTierChanged(final int tier, final float captureScale, final boolean allowGravity) {
+                    syncThermalHint();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            updateThermalBadge(tier, captureScale, allowGravity);
+                        }
+                    });
+                }
+            };
+
+    private void syncThermalHint() {
+        if (thermalGovernor != null) {
+            MotionDirector.setThermalHint(
+                    thermalGovernor.isThrottled(), thermalGovernor.isPowerSaveMode());
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            activeTab = Math.max(TAB_STUDIO, Math.min(TAB_SYSTEM, savedInstanceState.getInt(STATE_ACTIVE_TAB, TAB_STUDIO)));
+        }
         prefs = BlurPrefs.getPrefs(this);
-        isEs = BlurPrefs.isSpanish(this);
+        langPref = BlurPrefs.getLangPref(this);
+        langCode = UiStrings.resolveEffectiveLang(langPref);
+        isEs = UiStrings.LANG_ES.equals(langCode);
+        BlurPrefs.setLangPref(prefs, langPref);
+        ElKingDiagLogger.logSessionStart(BlurPrefs.PKG, APP_VERSION, APP_VERSION);
+        gravityController = new GravitySpecularController(this);
+        thermalGovernor = new ThermalGlassGovernor(this);
+        thermalGovernor.bindGravityController(gravityController);
+        syncThermalHint();
         buildUi();
+        if (previewView != null) {
+            previewView.bindGravityController(gravityController);
+        }
+        if (dockView != null) {
+            dockView.bindGravityController(gravityController);
+            dockView.setRenderRoutePref(prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO));
+        }
+        switchTab(activeTab, false);
         refreshStatus();
         refreshStyleButtons();
+        refreshRouteButtons();
         refreshLivePreview();
+        updateThermalBadge(
+                thermalGovernor.getCurrentTier(),
+                thermalGovernor.getCurrentCaptureScale(),
+                thermalGovernor.allowGravitySensor());
         runUpdateCheck(false);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(STATE_ACTIVE_TAB, activeTab);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (thermalGovernor != null) {
+            thermalGovernor.registerListener(thermalListener);
+            thermalGovernor.start();
+            syncThermalHint();
+        } else if (gravityController != null) {
+            gravityController.start();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (thermalGovernor != null) {
+            thermalGovernor.unregisterListener(thermalListener);
+            thermalGovernor.stop();
+        }
+        if (gravityController != null) {
+            gravityController.stop();
+        }
+        super.onStop();
     }
 
     @Override
@@ -62,28 +209,76 @@ public class MainActivity extends Activity {
         super.onResume();
         refreshStatus();
         refreshLivePreview();
+        if (dockBackdropHost != null) {
+            dockBackdropHost.invalidateBackdrop();
+        }
     }
 
-    private String t(String es, String en) {
-        return isEs ? es : en;
+    @Override
+    protected void onDestroy() {
+        if (dockBackdropHost != null) {
+            dockBackdropHost.release();
+            dockBackdropHost = null;
+        }
+        for (int i = 0; i < tabPanels.length; i++) {
+            if (tabPanels[i] != null) {
+                tabPanels[i].animate().cancel();
+            }
+        }
+        super.onDestroy();
+    }
+
+    private String tr(int key) {
+        return UiStrings.get(langCode, key);
+    }
+
+    private String trFmt(int key, Object... args) {
+        return UiStrings.fmt(langCode, key, args);
     }
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private GradientDrawable cardBg(int strokeColor) {
+    private float dpf(float v) {
+        return v * getResources().getDisplayMetrics().density;
+    }
+
+    /** Tarjeta ahumada con borde especular diagonal (sin RenderEffect anidado para evitar sobre-dibujado GPU). */
+    private Drawable glassCardBg(float radiusDp, float strokeDp, int fillColor, int startStroke, int endStroke) {
+        return new SpecularCardDrawable(fillColor, dpf(radiusDp), dpf(strokeDp), startStroke, endStroke);
+    }
+
+    private GradientDrawable surfaceRowBg() {
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(0xE0111826);
-        gd.setCornerRadius(dp(18));
-        gd.setStroke(dp(1), strokeColor);
+        gd.setColor(COL_SURFACE_LOW);
+        gd.setCornerRadius(dp(16));
+        gd.setStroke(dp(1), COL_OUTLINE_VARIANT);
+        return gd;
+    }
+
+    private GradientDrawable pillContainerBg() {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(COL_SURFACE_CONTAINER);
+        gd.setCornerRadius(dp(999));
+        gd.setStroke(dp(1), COL_OUTLINE);
         return gd;
     }
 
     private GradientDrawable pillBtnBg(int fillColor, int strokeColor) {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(fillColor);
-        gd.setCornerRadius(dp(14));
+        gd.setCornerRadius(dp(999));
+        if (strokeColor != Color.TRANSPARENT) {
+            gd.setStroke(dp(1), strokeColor);
+        }
+        return gd;
+    }
+
+    private GradientDrawable chipBg(int fillColor, int strokeColor) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(999));
         gd.setStroke(dp(1), strokeColor);
         return gd;
     }
@@ -96,129 +291,276 @@ public class MainActivity extends Activity {
         int reflect = prefs.getInt(BlurPrefs.KEY_REFLECTION_PCT, BlurPrefs.DEF_REFLECTION);
         int rim = prefs.getInt(BlurPrefs.KEY_RIM_PCT, BlurPrefs.DEF_RIM);
         int shadow = prefs.getInt(BlurPrefs.KEY_SHADOW_PCT, BlurPrefs.DEF_SHADOW);
-        return new LiquidGlassRenderer.Config(style, blur, refract, reflect, rim, shadow, density);
+        int routePref = prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO);
+        return new LiquidGlassRenderer.Config(style, blur, refract, reflect, rim, shadow, density, routePref);
     }
 
     private void refreshLivePreview() {
         if (previewView != null) {
-            previewView.updateConfig(readCurrentConfig(), isEs);
+            int routePref = prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO);
+            previewView.updateConfig(readCurrentConfig(), langCode, routePref);
+        }
+        if (dockBackdropHost != null) {
+            dockBackdropHost.invalidateBackdrop();
+        }
+    }
+
+    private void refreshRouteButtons() {
+        int curRoute = prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO);
+        if (routeSegmented != null) {
+            routeSegmented.setSelectedIndex(curRoute, false);
+        }
+        if (dockView != null) {
+            dockView.setRenderRoutePref(curRoute);
         }
     }
 
     private void refreshStyleButtons() {
-        int curStyle = prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE);
-        for (int i = 0; i < styleButtons.length; i++) {
-            TextView b = styleButtons[i];
-            if (b == null) continue;
-            boolean active = (i == curStyle);
-            b.setBackground(pillBtnBg(active ? 0x3300E5FF : 0x14FFFFFF, active ? 0xFF00E5FF : 0x33FFFFFF));
-            b.setTextColor(active ? Color.WHITE : 0xFFA9C0D8);
+        if (styleSegmented != null) {
+            styleSegmented.setSelectedIndex(prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE), false);
+        }
+    }
+
+    private void updateThermalBadge(int tier, float captureScale, boolean allowGravity) {
+        if (thermalBadgeTv == null || thermalDescTv == null) return;
+        int pct = Math.round(captureScale * 100f);
+        ThermalGlassGovernor.BlurUpdateMode blurMode = (thermalGovernor != null)
+                ? thermalGovernor.filterBlurUpdateMode(ThermalGlassGovernor.BlurUpdateMode.AUTO)
+                : ThermalGlassGovernor.BlurUpdateMode.STATIC;
+        MotionDirector.BudgetTier budget = MotionDirector.resolveBudget(this);
+        String budgetLabel;
+        if (budget == MotionDirector.BudgetTier.REDUCED_MOTION) {
+            budgetLabel = tr(UiStrings.K_BUDGET_REDUCED);
+        } else if (budget == MotionDirector.BudgetTier.BALANCED_60HZ) {
+            budgetLabel = "60Hz";
+        } else {
+            budgetLabel = "120Hz";
+        }
+
+        if (tier == ThermalGlassGovernor.TIER_SEVERE_FALLBACK) {
+            thermalBadgeTv.setText(tr(UiStrings.K_THERMAL_SEVERE));
+            thermalBadgeTv.setTextColor(COL_ON_ERROR_CONTAINER);
+            thermalBadgeTv.setBackground(chipBg(COL_ERROR_CONTAINER, COL_ERROR));
+            thermalDescTv.setText(trFmt(UiStrings.K_THERMAL_DESC_HIGH, blurMode.name(), pct, budgetLabel));
+        } else if (tier == ThermalGlassGovernor.TIER_MODERATE) {
+            thermalBadgeTv.setText(tr(UiStrings.K_THERMAL_MODERATE));
+            thermalBadgeTv.setTextColor(COL_SECONDARY);
+            thermalBadgeTv.setBackground(chipBg(COL_SECONDARY_CONTAINER, COL_SECONDARY));
+            thermalDescTv.setText(trFmt(UiStrings.K_THERMAL_DESC_MOD, blurMode.name(), pct, budgetLabel));
+        } else {
+            thermalBadgeTv.setText(tr(UiStrings.K_THERMAL_OPTIMAL));
+            thermalBadgeTv.setTextColor(COL_SUCCESS);
+            thermalBadgeTv.setBackground(chipBg(0x2622C55E, COL_SUCCESS));
+            thermalDescTv.setText(trFmt(
+                    UiStrings.K_THERMAL_DESC_OPT,
+                    blurMode.name(),
+                    pct,
+                    budgetLabel,
+                    tr(allowGravity ? UiStrings.K_SENSOR_ACTIVE : UiStrings.K_SENSOR_PAUSED)));
         }
     }
 
     private void buildUi() {
+        rootContainer = new FrameLayout(this);
+        rootContainer.setBackground(new SilkBackgroundDrawable());
+        rootContainer.setClipChildren(false);
+        rootContainer.setClipToPadding(false);
+
         rootScroll = new ScrollView(this);
-        rootScroll.setBackgroundColor(0xFF070B12);
+        rootScroll.setFillViewport(true);
+        rootScroll.setClipToPadding(false);
+        rootScroll.setVerticalScrollBarEnabled(false);
+        rootContainer.addView(rootScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(18), dp(16), dp(28));
-        rootScroll.addView(root);
+        contentCol = new LinearLayout(this);
+        contentCol.setOrientation(LinearLayout.VERTICAL);
+        contentCol.setPadding(dp(16), dp(16), dp(16), dp(112));
+        rootScroll.addView(contentCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1. Header Card
+        // 1. Header compacto estilo code.html (incluye interruptor maestro KEY_ENABLED y ES / EN)
+        buildHeaderCard(contentCol);
+
+        // 1.5 Banner de actualización disponible (visible cuando GitHub tiene versión nueva)
+        buildUpdateBanner(contentCol);
+
+        // 2. Paneles de las 4 pestañas (Studio, Surfaces, Optics, System)
+        tabPanels[TAB_STUDIO] = buildStudioTab();
+        tabPanels[TAB_SURFACES] = buildSurfacesTab();
+        tabPanels[TAB_OPTICS] = buildOpticsTab();
+        tabPanels[TAB_SYSTEM] = buildSystemTab();
+        for (int i = 0; i < tabPanels.length; i++) {
+            LinearLayout.LayoutParams tpLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tpLp.topMargin = dp(12);
+            contentCol.addView(tabPanels[i], tpLp);
+        }
+
+        // 3. Dock inferior flotante tipo cápsula Liquid Glass (4 pestañas)
+        buildFloatingDock(rootContainer);
+
+        // Ajuste seguro de WindowInsets (API 30+; evita solapamiento con barra del sistema en Android 15/16)
+        final int baseTopPad = dp(16);
+        final int baseDockBottomMargin = dp(16);
+        final int dockClearance = dp(104);
+        rootContainer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int topInset = 0;
+                int bottomInset = 0;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    topInset = sys.top;
+                    bottomInset = sys.bottom;
+                } else {
+                    topInset = insets.getSystemWindowInsetTop();
+                    bottomInset = insets.getSystemWindowInsetBottom();
+                }
+                contentCol.setPadding(dp(16), baseTopPad + topInset, dp(16), dockClearance + bottomInset);
+                FrameLayout.LayoutParams dLp = (FrameLayout.LayoutParams) dockWrapper.getLayoutParams();
+                if (dLp != null) {
+                    dLp.bottomMargin = baseDockBottomMargin + bottomInset;
+                    dockWrapper.setLayoutParams(dLp);
+                }
+                return insets;
+            }
+        });
+
+        setContentView(rootContainer);
+    }
+
+    private void buildHeaderCard(LinearLayout parent) {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackground(cardBg(0x6600E5FF));
-        header.setPadding(dp(18), dp(16), dp(18), dp(16));
-        root.addView(header);
+        header.setBackground(glassCardBg(24f, 1.15f, COL_SURFACE_CARD, 0xD600E5FF, 0x85D4AF37));
+        header.setPadding(dp(16), dp(14), dp(16), dp(14));
+        parent.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // Fila superior: punto de estado + marca + badge AGSL/2D + botón ES / EN
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(topRow);
 
+        View dot = new View(this);
+        dot.setBackground(pillBtnBg(COL_SUCCESS, Color.TRANSPARENT));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dotLp.rightMargin = dp(8);
+        topRow.addView(dot, dotLp);
+
         TextView brand = new TextView(this);
-        brand.setText("ELKING TECH SOLUTIONS");
-        brand.setTextColor(0xFFD4AF37);
-        brand.setTextSize(12f);
+        brand.setText("ELKING TECH • LIQUID GLASS v3.3");
+        brand.setTextDirection(View.TEXT_DIRECTION_LTR);
+        brand.setTextColor(COL_SECONDARY);
+        brand.setTextSize(11f);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(brand, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView betaBadge = new TextView(this);
-        betaBadge.setText("BETA");
-        betaBadge.setTextColor(0xFFD4AF37);
-        betaBadge.setTextSize(10.5f);
-        betaBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        betaBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
-        betaBadge.setBackground(pillBtnBg(0x22D4AF37, 0x88D4AF37));
-        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+        TextView engineBadge = new TextView(this);
+        engineBadge.setText(Build.VERSION.SDK_INT >= 33 ? "AGSL" : "2D");
+        engineBadge.setTextDirection(View.TEXT_DIRECTION_LTR);
+        engineBadge.setTextColor(COL_SECONDARY);
+        engineBadge.setTextSize(10.5f);
+        engineBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        engineBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
+        engineBadge.setBackground(chipBg(COL_SECONDARY_CONTAINER, COL_SECONDARY));
+        LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        bbLp.rightMargin = dp(8);
-        topRow.addView(betaBadge, bbLp);
+        ebLp.rightMargin = dp(6);
+        topRow.addView(engineBadge, ebLp);
 
         TextView langBtn = new TextView(this);
-        langBtn.setText(isEs ? "ES / EN" : "EN / ES");
-        langBtn.setTextColor(0xFF00E5FF);
-        langBtn.setTextSize(11f);
+        langBtn.setText(UiStrings.badgeCode(langPref));
+        langBtn.setTextDirection(View.TEXT_DIRECTION_LTR);
+        langBtn.setTextColor(COL_PRIMARY);
+        langBtn.setTextSize(10.5f);
         langBtn.setTypeface(Typeface.DEFAULT_BOLD);
         langBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
-        langBtn.setBackground(pillBtnBg(0x2200E5FF, 0x6600E5FF));
+        langBtn.setBackground(chipBg(COL_PRIMARY_CONTAINER, COL_PRIMARY));
+        MotionDirector.attachMicroTap(langBtn, 0.94f);
         langBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                isEs = !isEs;
-                prefs.edit().putBoolean(BlurPrefs.KEY_LANG_ES, isEs).apply();
-                recreate();
+                MotionDirector.hapticTick(v);
+                showLanguageDialog();
             }
         });
         topRow.addView(langBtn);
 
+        // Fila inferior: título + subtítulo OS real + Switch maestro KEY_ENABLED
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(8);
+        header.addView(titleRow, trLp);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tcLp.rightMargin = dp(10);
+
         TextView title = new TextView(this);
         title.setText("ElKing BlurUI  v" + APP_VERSION);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(22f);
+        title.setTextColor(COL_ON_SURFACE);
+        title.setTextSize(20f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setPadding(0, dp(6), 0, dp(2));
-        header.addView(title);
+        titleCol.addView(title);
 
-        TextView slogan = new TextView(this);
-        slogan.setText(t("Rey absoluto del sistema • Liquid Glass Studio (SystemUI & Apps)",
-                "Absolute king of your system • Liquid Glass Studio (SystemUI & Apps)"));
-        slogan.setTextColor(0xFFA9C0D8);
-        slogan.setTextSize(12.5f);
-        header.addView(slogan);
+        headerSubtitleTv = new TextView(this);
+        headerSubtitleTv.setText("SystemUI + Apps • Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        headerSubtitleTv.setTextColor(COL_ON_SURFACE_VARIANT);
+        headerSubtitleTv.setTextSize(12f);
+        titleCol.addView(headerSubtitleTv);
+        titleRow.addView(titleCol, tcLp);
 
-        // 1.5 Update Available Banner Card (shown when GitHub has a newer release)
+        LiquidGlassSwitchView masterSwitch = new LiquidGlassSwitchView(this);
+        masterSwitch.setContentDescription(tr(UiStrings.K_MASTER_ENABLE));
+        masterSwitch.setChecked(prefs.getBoolean(BlurPrefs.KEY_ENABLED, true), false);
+        masterSwitch.setOnCheckedChangeListener(new LiquidGlassSwitchView.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(LiquidGlassSwitchView view, boolean isChecked) {
+                prefs.edit().putBoolean(BlurPrefs.KEY_ENABLED, isChecked).apply();
+            }
+        });
+        titleRow.addView(masterSwitch);
+    }
+
+    private void buildUpdateBanner(LinearLayout parent) {
         updateCard = new LinearLayout(this);
         updateCard.setOrientation(LinearLayout.VERTICAL);
-        updateCard.setBackground(cardBg(0x88D4AF37));
+        updateCard.setBackground(glassCardBg(20f, 1.15f, COL_SURFACE_CARD, 0xD4D4AF37, 0x8000E5FF));
         updateCard.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams ucLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         ucLp.topMargin = dp(12);
         updateCard.setVisibility(View.GONE);
-        root.addView(updateCard, ucLp);
+        parent.addView(updateCard, ucLp);
 
         updateTitleTv = new TextView(this);
-        updateTitleTv.setTextColor(0xFFD4AF37);
+        updateTitleTv.setTextColor(COL_SECONDARY);
         updateTitleTv.setTextSize(14f);
         updateTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
         updateCard.addView(updateTitleTv);
 
         updateBodyTv = new TextView(this);
-        updateBodyTv.setTextColor(0xFFD8E4F0);
+        updateBodyTv.setTextColor(COL_ON_SURFACE);
         updateBodyTv.setTextSize(12f);
         updateBodyTv.setPadding(0, dp(4), 0, dp(10));
         updateCard.addView(updateBodyTv);
 
         TextView downloadUpdBtn = new TextView(this);
-        downloadUpdBtn.setText(t("DESCARGAR ACTUALIZACIÓN", "DOWNLOAD UPDATE"));
-        downloadUpdBtn.setTextColor(0xFF070B12);
+        downloadUpdBtn.setText(tr(UiStrings.K_DOWNLOAD_UPDATE));
+        downloadUpdBtn.setTextColor(COL_ON_PRIMARY);
         downloadUpdBtn.setTextSize(12.5f);
         downloadUpdBtn.setTypeface(Typeface.DEFAULT_BOLD);
         downloadUpdBtn.setGravity(Gravity.CENTER);
         downloadUpdBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
-        downloadUpdBtn.setBackground(pillBtnBg(0xFFD4AF37, 0xFFFFFFFF));
+        downloadUpdBtn.setBackground(pillBtnBg(COL_SECONDARY, Color.TRANSPARENT));
+        MotionDirector.attachMicroTap(downloadUpdBtn, 0.96f);
         downloadUpdBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -228,19 +570,118 @@ public class MainActivity extends Activity {
             }
         });
         updateCard.addView(downloadUpdBtn);
+    }
 
-        // 2. Status Card
-        LinearLayout statusCard = new LinearLayout(this);
-        statusCard.setOrientation(LinearLayout.VERTICAL);
-        statusCard.setBackground(cardBg(0x44FFFFFF));
-        statusCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+    private LinearLayout buildStudioTab() {
+        LinearLayout panel = createTabPanel();
+
+        // Tarjeta de estudio en vivo (única con superficie óptica real LiquidGlassPreviewView)
+        LinearLayout studioCard = createGlassCard(0xD600E5FF, 0x85D4AF37);
+        panel.addView(studioCard);
+
+        addSectionTitle(studioCard, tr(UiStrings.K_STUDIO_TITLE), COL_PRIMARY);
+
+        previewView = new LiquidGlassPreviewView(this, readCurrentConfig(), isEs);
+        previewView.updateConfig(readCurrentConfig(), langCode,
+                prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO));
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(205));
+        pvLp.topMargin = dp(4);
+        studioCard.addView(previewView, pvLp);
+
+        TextView dragHint = new TextView(this);
+        dragHint.setText(tr(UiStrings.K_DRAG_HINT));
+        dragHint.setTextColor(COL_ON_SURFACE_VARIANT);
+        dragHint.setTextSize(11.5f);
+        dragHint.setGravity(Gravity.CENTER);
+        dragHint.setPadding(0, dp(8), 0, dp(10));
+        studioCard.addView(dragHint);
+
+        // Cápsula segmentada Liquid Glass de 5 estilos oficiales (KEY_GLASS_STYLE)
+        String[] styleLabels = new String[]{
+                tr(UiStrings.K_STYLE_NEUTRAL),
+                "Frosted",
+                "AMOLED",
+                "ElKing",
+                tr(UiStrings.K_STYLE_CLEAR)
+        };
+        styleSegmented = new LiquidGlassSegmentedView(this);
+        styleSegmented.setAccentStyle(true);
+        styleSegmented.setOptions(styleLabels, prefs.getInt(BlurPrefs.KEY_GLASS_STYLE, BlurPrefs.DEF_GLASS_STYLE));
+        styleSegmented.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                prefs.edit().putInt(BlurPrefs.KEY_GLASS_STYLE, index).apply();
+                refreshLivePreview();
+            }
+        });
+        studioCard.addView(styleSegmented, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+
+        // Cápsula segmentada Liquid Glass de ruta gráfica AGSL (KEY_RENDER_ROUTE)
+        TextView routeLbl = new TextView(this);
+        routeLbl.setText(tr(UiStrings.K_ROUTE_LABEL));
+        routeLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        routeLbl.setTextSize(10.5f);
+        routeLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        routeLbl.setPadding(0, dp(12), 0, dp(6));
+        studioCard.addView(routeLbl);
+
+        String[] routeLabels = new String[]{
+                tr(UiStrings.K_ROUTE_AUTO),
+                tr(UiStrings.K_ROUTE_A),
+                tr(UiStrings.K_ROUTE_B)
+        };
+        routeSegmented = new LiquidGlassSegmentedView(this);
+        routeSegmented.setAccentStyle(false);
+        routeSegmented.setOptions(routeLabels, prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO));
+        routeSegmented.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                prefs.edit().putInt(BlurPrefs.KEY_RENDER_ROUTE, index).apply();
+                if (dockView != null) {
+                    dockView.setRenderRoutePref(index);
+                }
+                refreshLivePreview();
+            }
+        });
+        studioCard.addView(routeSegmented, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+
+        // Botón principal CTA para probar diálogo Liquid Glass
+        TextView previewBtn = new TextView(this);
+        previewBtn.setText(tr(UiStrings.K_PREVIEW_DIALOG_BTN));
+        previewBtn.setTextColor(COL_ON_PRIMARY);
+        previewBtn.setTextSize(13f);
+        previewBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        previewBtn.setGravity(Gravity.CENTER);
+        previewBtn.setMinHeight(dp(46));
+        previewBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        previewBtn.setBackground(pillBtnBg(COL_PRIMARY, Color.TRANSPARENT));
+        MotionDirector.attachMicroTap(previewBtn, 0.96f);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = dp(12);
+        previewBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticConfirm(v);
+                showBlurPreviewDialog();
+            }
+        });
+        panel.addView(previewBtn, pbLp);
+
+        // Tarjeta de estado real (LSPosed, Blur HW/AGSL, RomDetector, Scope)
+        LinearLayout statusCard = createGlassCard(0x552A3548, 0x33D4AF37);
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         scLp.topMargin = dp(12);
-        root.addView(statusCard, scLp);
+        panel.addView(statusCard, scLp);
+
+        addSectionTitle(statusCard, tr(UiStrings.K_SYSTEM_STATUS), COL_SECONDARY);
 
         xposedStatusTv = new TextView(this);
-        xposedStatusTv.setTextSize(13.5f);
+        xposedStatusTv.setTextSize(13f);
         xposedStatusTv.setTypeface(Typeface.DEFAULT_BOLD);
         statusCard.addView(xposedStatusTv);
 
@@ -250,212 +691,233 @@ public class MainActivity extends Activity {
         statusCard.addView(hwBlurStatusTv);
 
         romInfoTv = new TextView(this);
-        romInfoTv.setTextColor(0xFFD4AF37);
+        romInfoTv.setTextColor(COL_SECONDARY);
         romInfoTv.setTextSize(12f);
         romInfoTv.setTypeface(Typeface.DEFAULT_BOLD);
         romInfoTv.setPadding(0, dp(5), 0, 0);
         statusCard.addView(romInfoTv);
 
         TextView scopeHintTv = new TextView(this);
-        scopeHintTv.setText(t(
-                "Scope LSPosed/Vector: System UI (com.android.systemui) + Launcher + apps.",
-                "LSPosed/Vector Scope: System UI (com.android.systemui) + Launcher + apps."));
-        scopeHintTv.setTextColor(0xFFB8C7DB);
+        scopeHintTv.setText(tr(UiStrings.K_SCOPE_HINT));
+        scopeHintTv.setTextColor(COL_ON_SURFACE_VARIANT);
         scopeHintTv.setTextSize(11.5f);
         scopeHintTv.setPadding(0, dp(6), 0, 0);
         statusCard.addView(scopeHintTv);
 
-        // 3. Interactive Live Studio Preview + Style Presets Card
-        LinearLayout studioCard = new LinearLayout(this);
-        studioCard.setOrientation(LinearLayout.VERTICAL);
-        studioCard.setBackground(cardBg(0x6600E5FF));
-        studioCard.setPadding(dp(14), dp(14), dp(14), dp(14));
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+        return panel;
+    }
+
+    private LinearLayout buildSurfacesTab() {
+        LinearLayout panel = createTabPanel();
+
+        // Card 1: Control Center & QS
+        LinearLayout ccCard = createGlassCard(0xCC00E5FF, 0x55D4AF37);
+        panel.addView(ccCard);
+        addSectionTitle(ccCard, tr(UiStrings.K_SURFACES_CC_TITLE), COL_PRIMARY);
+
+        addToggleRow(ccCard, BlurPrefs.KEY_QS_TILES_GLASS, true,
+                tr(UiStrings.K_QS_TILES_T), tr(UiStrings.K_QS_TILES_S), false);
+        addToggleRow(ccCard, BlurPrefs.KEY_QS_SLIDERS_GLASS, true,
+                tr(UiStrings.K_QS_SLIDERS_T), tr(UiStrings.K_QS_SLIDERS_S), true);
+        addToggleRow(ccCard, BlurPrefs.KEY_QS_MEDIA_GLASS, true,
+                tr(UiStrings.K_QS_MEDIA_T), tr(UiStrings.K_QS_MEDIA_S), true);
+        addToggleRow(ccCard, BlurPrefs.KEY_IOS_MULTIPAGE_CC, true,
+                tr(UiStrings.K_IOS_MULTIPAGE_T), tr(UiStrings.K_IOS_MULTIPAGE_S), true);
+        addToggleRow(ccCard, BlurPrefs.KEY_IOS_EXPANDED_MENUS, true,
+                tr(UiStrings.K_IOS_EXPANDED_T), tr(UiStrings.K_IOS_EXPANDED_S), true);
+
+        // Card 2: Volumen, Notificaciones y Apps
+        LinearLayout sysCard = createGlassCard(0x66D4AF37, 0x8800E5FF);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        stLp.topMargin = dp(12);
-        root.addView(studioCard, stLp);
+        scLp.topMargin = dp(12);
+        panel.addView(sysCard, scLp);
+        addSectionTitle(sysCard, tr(UiStrings.K_SURFACES_SYS_TITLE), COL_SECONDARY);
 
-        addSectionTitle(studioCard, t("ESTUDIO EN VIVO LIQUID GLASS", "LIVE LIQUID GLASS STUDIO"));
+        addToggleRow(sysCard, BlurPrefs.KEY_VOLUME_GLASS, true,
+                tr(UiStrings.K_VOLUME_T), tr(UiStrings.K_VOLUME_S), false);
+        addToggleRow(sysCard, BlurPrefs.KEY_NOTIF_GLASS, true,
+                tr(UiStrings.K_NOTIF_T), tr(UiStrings.K_NOTIF_S), true);
+        addToggleRow(sysCard, BlurPrefs.KEY_CLEAR_PANEL_BG, false,
+                tr(UiStrings.K_CLEAR_BG_T), tr(UiStrings.K_CLEAR_BG_S), true);
+        addToggleRow(sysCard, BlurPrefs.KEY_DIALOG_BLUR, true,
+                tr(UiStrings.K_DIALOG_BLUR_T), tr(UiStrings.K_DIALOG_BLUR_S), true);
+        addToggleRow(sysCard, BlurPrefs.KEY_UNLOCK_API, true,
+                tr(UiStrings.K_UNLOCK_API_T), tr(UiStrings.K_UNLOCK_API_S), true);
 
-        previewView = new LiquidGlassPreviewView(this, readCurrentConfig(), isEs);
-        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(205));
-        pvLp.topMargin = dp(4);
-        studioCard.addView(previewView, pvLp);
+        return panel;
+    }
 
-        TextView dragHint = new TextView(this);
-        dragHint.setText(t(
-                "Arrastra la píldora de cristal para probar refracción y desenfoque en vivo",
-                "Drag the glass lens to test live refraction & blur"));
-        dragHint.setTextColor(0xFF8FA5BE);
-        dragHint.setTextSize(11.5f);
-        dragHint.setGravity(Gravity.CENTER);
-        dragHint.setPadding(0, dp(8), 0, dp(10));
-        studioCard.addView(dragHint);
+    private LinearLayout buildOpticsTab() {
+        LinearLayout panel = createTabPanel();
 
-        LinearLayout styleRow = new LinearLayout(this);
-        styleRow.setOrientation(LinearLayout.HORIZONTAL);
-        studioCard.addView(styleRow, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout optCard = createGlassCard(0xCC00E5FF, 0x85D4AF37);
+        panel.addView(optCard);
 
-        String[] styleLabels = new String[]{
-                t("Liquid", "Liquid"),
-                t("Frosted", "Frosted"),
-                t("Ahumado", "Smoked")
-        };
-        for (int i = 0; i < 3; i++) {
-            final int styleIdx = i;
-            TextView btn = new TextView(this);
-            btn.setText(styleLabels[i]);
-            btn.setTextSize(12.5f);
-            btn.setTypeface(Typeface.DEFAULT_BOLD);
-            btn.setGravity(Gravity.CENTER);
-            btn.setPadding(dp(8), dp(10), dp(8), dp(10));
-            btn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    prefs.edit().putInt(BlurPrefs.KEY_GLASS_STYLE, styleIdx).apply();
-                    refreshStyleButtons();
-                    refreshLivePreview();
-                }
-            });
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) bLp.leftMargin = dp(8);
-            styleRow.addView(btn, bLp);
-            styleButtons[i] = btn;
-        }
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(0, dp(2), 0, dp(8));
+        optCard.addView(headerRow);
 
-        // 4. Studio Sliders Card
-        LinearLayout slidersCard = new LinearLayout(this);
-        slidersCard.setOrientation(LinearLayout.VERTICAL);
-        slidersCard.setBackground(cardBg(0x44D4AF37));
-        slidersCard.setPadding(dp(16), dp(12), dp(16), dp(14));
-        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slLp.topMargin = dp(12);
-        root.addView(slidersCard, slLp);
+        TextView title = new TextView(this);
+        title.setText(tr(UiStrings.K_OPTICS_TITLE));
+        title.setTextColor(COL_PRIMARY);
+        title.setTextSize(11.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        headerRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        addSectionTitle(slidersCard, t("AJUSTES ÓPTICOS LIQUID GLASS", "LIQUID GLASS OPTICAL STUDIO"));
-        addIntSlider(slidersCard, BlurPrefs.KEY_BLUR_RADIUS, BlurPrefs.DEF_BLUR_RADIUS, 8, 64,
-                t("Desenfoque (Blur)", "Blur radius"), "px");
-        addIntSlider(slidersCard, BlurPrefs.KEY_REFRACTION_PCT, BlurPrefs.DEF_REFRACTION, 0, 100,
-                t("Refracción óptica", "Optical refraction"), "%");
-        addIntSlider(slidersCard, BlurPrefs.KEY_REFLECTION_PCT, BlurPrefs.DEF_REFLECTION, 0, 150,
-                t("Reflexión especular", "Specular reflection"), "%");
-        addIntSlider(slidersCard, BlurPrefs.KEY_RIM_PCT, BlurPrefs.DEF_RIM, 0, 150,
-                t("Borde cristal (Rim)", "Crystal rim border"), "%");
-        addIntSlider(slidersCard, BlurPrefs.KEY_SHADOW_PCT, BlurPrefs.DEF_SHADOW, 0, 150,
-                t("Sombra y contraste", "Shadow & depth tint"), "%");
+        TextView engVer = new TextView(this);
+        engVer.setText("v3.3 Engine");
+        engVer.setTextDirection(View.TEXT_DIRECTION_LTR);
+        engVer.setTextColor(COL_SECONDARY);
+        engVer.setTextSize(11.5f);
+        engVer.setTypeface(Typeface.MONOSPACE);
+        headerRow.addView(engVer);
 
-        // 5. System Surfaces Toggles Card
-        LinearLayout togglesCard = new LinearLayout(this);
-        togglesCard.setOrientation(LinearLayout.VERTICAL);
-        togglesCard.setBackground(cardBg(0x4400E5FF));
-        togglesCard.setPadding(dp(16), dp(12), dp(16), dp(12));
-        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tcLp.topMargin = dp(12);
-        root.addView(togglesCard, tcLp);
+        // Rangos reales del repositorio: Blur 8-64 px; resto 0-150 %
+        addIntSlider(optCard, BlurPrefs.KEY_BLUR_RADIUS, BlurPrefs.DEF_BLUR_RADIUS, 8, 64,
+                tr(UiStrings.K_SLIDER_BLUR), "px");
+        addIntSlider(optCard, BlurPrefs.KEY_REFRACTION_PCT, BlurPrefs.DEF_REFRACTION, 0, 150,
+                tr(UiStrings.K_SLIDER_REFRACT), "%");
+        addIntSlider(optCard, BlurPrefs.KEY_REFLECTION_PCT, BlurPrefs.DEF_REFLECTION, 0, 150,
+                tr(UiStrings.K_SLIDER_REFLECT), "%");
+        addIntSlider(optCard, BlurPrefs.KEY_RIM_PCT, BlurPrefs.DEF_RIM, 0, 150,
+                tr(UiStrings.K_SLIDER_RIM), "%");
+        addIntSlider(optCard, BlurPrefs.KEY_SHADOW_PCT, BlurPrefs.DEF_SHADOW, 0, 150,
+                tr(UiStrings.K_SLIDER_SHADOW), "%");
 
-        addSectionTitle(togglesCard, t("SUPERFICIES DEL SISTEMA", "SYSTEM SURFACES"));
-        addToggle(togglesCard, BlurPrefs.KEY_ENABLED, true,
-                t("Activar ElKing BlurUI", "Enable ElKing BlurUI"),
-                t("Interruptor maestro de hooks en System UI y apps", "Master switch for System UI & scoped app hooks"));
-        addToggle(togglesCard, BlurPrefs.KEY_QS_TILES_GLASS, true,
-                t("Centro de Control: Tiles y Tarjetas", "Control Center: Tiles & Cards"),
-                t("Brillo especular, refracción y borde cristal en tiles QS", "Specular sheen, refraction & glass rim on QS tiles"));
-        addToggle(togglesCard, BlurPrefs.KEY_QS_SLIDERS_GLASS, true,
-                t("Centro de Control: Brillo y Volumen", "Control Center: Brightness & Volume Sliders"),
-                t("Borde luminoso y reflejo de vidrio en barras verticales", "Luminous glass rim & specular highlight on vertical sliders"));
-        addToggle(togglesCard, BlurPrefs.KEY_QS_MEDIA_GLASS, true,
-                t("Centro de Control: Reproductor Multimedia", "Control Center: Media Player"),
-                t("Aplica estilo Liquid Glass a la tarjeta de reproducción", "Applies Liquid Glass surface styling to media card"));
-        addToggle(togglesCard, BlurPrefs.KEY_IOS_MULTIPAGE_CC, true,
-                t("Centro de Control iOS Multi-Página (Música y Modos)", "iOS Multi-Page Control Center (Music & Modes)"),
-                t("Desliza o usa la barra lateral para Música en pantalla completa y Modos", "Swipe or use the side rail for full-screen Music & Connectivity Modes"));
-        addToggle(togglesCard, BlurPrefs.KEY_VOLUME_GLASS, true,
-                t("Panel de Volumen Flotante", "Floating Volume Panel"),
-                t("Cápsula translúcida y blur dinámico al subir/bajar volumen", "Translucent glass capsule & dynamic blur on volume panel"));
-        addToggle(togglesCard, BlurPrefs.KEY_NOTIF_GLASS, true,
-                t("Tarjetas de Notificaciones", "Notification Cards"),
-                t("Notificaciones translúcidas Liquid Glass sobre el fondo difuminado", "Translucent Liquid Glass notification cards over shade blur"));
-        addToggle(togglesCard, BlurPrefs.KEY_DIALOG_BLUR, true,
-                t("Diálogos y Popups en Apps (RenderEffect GPU)", "App Dialogs & Popups (GPU RenderEffect)"),
-                t("Desenfoque detrás de diálogos compatible con MediaTek/Transsion", "Dialog backdrop blur compatible with MediaTek/Transsion"));
-        addToggle(togglesCard, BlurPrefs.KEY_UNLOCK_API, true,
-                t("Desbloquear API Blur (AOSP / Apps)", "Unlock Blur API (AOSP / Apps)"),
-                t("Habilita BlurUtils e isCrossWindowBlurEnabled() en apps del Scope", "Enables BlurUtils & isCrossWindowBlurEnabled() in scoped apps"));
+        // Badge de solo lectura de ThermalGlassGovernor (sin switch falso)
+        View divider = new View(this);
+        divider.setBackgroundColor(COL_OUTLINE_VARIANT);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.topMargin = dp(12);
+        divLp.bottomMargin = dp(12);
+        optCard.addView(divider, divLp);
 
-        // 6. Preview Dialog Button
-        TextView previewBtn = new TextView(this);
-        previewBtn.setText(t("PROBAR DIÁLOGO LIQUID GLASS", "PREVIEW LIQUID GLASS DIALOG"));
-        previewBtn.setTextColor(0xFF070B12);
-        previewBtn.setTextSize(14f);
-        previewBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        previewBtn.setGravity(Gravity.CENTER);
-        previewBtn.setPadding(dp(16), dp(14), dp(16), dp(14));
-        previewBtn.setBackground(pillBtnBg(0xFF00E5FF, 0xFFFFFFFF));
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        pbLp.topMargin = dp(16);
-        previewBtn.setOnClickListener(new View.OnClickListener() {
+        LinearLayout thermalRow = new LinearLayout(this);
+        thermalRow.setOrientation(LinearLayout.HORIZONTAL);
+        thermalRow.setGravity(Gravity.CENTER_VERTICAL);
+        thermalRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        thermalRow.setBackground(surfaceRowBg());
+        optCard.addView(thermalRow);
+
+        LinearLayout tCol = new LinearLayout(this);
+        tCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tColLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tColLp.rightMargin = dp(10);
+
+        TextView tTitle = new TextView(this);
+        tTitle.setText("Thermal Glass Governor");
+        tTitle.setTextColor(COL_ON_SURFACE);
+        tTitle.setTextSize(13.5f);
+        tTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tCol.addView(tTitle);
+
+        thermalDescTv = new TextView(this);
+        thermalDescTv.setTextColor(COL_ON_SURFACE_VARIANT);
+        thermalDescTv.setTextSize(11.5f);
+        tCol.addView(thermalDescTv);
+        thermalRow.addView(tCol, tColLp);
+
+        thermalBadgeTv = new TextView(this);
+        thermalBadgeTv.setTextSize(10.5f);
+        thermalBadgeTv.setTypeface(Typeface.DEFAULT_BOLD);
+        thermalBadgeTv.setPadding(dp(10), dp(5), dp(10), dp(5));
+        thermalRow.addView(thermalBadgeTv);
+
+        return panel;
+    }
+
+    private LinearLayout buildSystemTab() {
+        LinearLayout panel = createTabPanel();
+
+        // Card 1: Root & SystemUI + Restablecer predeterminados
+        LinearLayout rootCard = createGlassCard(0xCC00E5FF, 0x55D4AF37);
+        panel.addView(rootCard);
+        addSectionTitle(rootCard, tr(UiStrings.K_SYS_ROOT_TITLE), COL_PRIMARY);
+
+        TextView restartUiBtn = new TextView(this);
+        restartUiBtn.setText(tr(UiStrings.K_RESTART_SYSUI));
+        restartUiBtn.setTextColor(COL_PRIMARY);
+        restartUiBtn.setTextSize(12.5f);
+        restartUiBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        restartUiBtn.setGravity(Gravity.CENTER);
+        restartUiBtn.setMaxLines(2);
+        restartUiBtn.setMinHeight(dp(46));
+        restartUiBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
+        restartUiBtn.setBackground(pillBtnBg(COL_PRIMARY_CONTAINER, COL_PRIMARY));
+        MotionDirector.attachMicroTap(restartUiBtn, 0.96f);
+        restartUiBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showBlurPreviewDialog();
+                MotionDirector.hapticConfirm(v);
+                restartSystemUiWithRoot();
             }
         });
-        root.addView(previewBtn, pbLp);
+        rootCard.addView(restartUiBtn);
 
-        // 7. Mandatory Reset to Defaults Button
         TextView resetBtn = new TextView(this);
-        resetBtn.setText(t("RESTABLECER PREDETERMINADOS", "RESET TO DEFAULTS"));
-        resetBtn.setTextColor(0xFFFF8A80);
-        resetBtn.setTextSize(13f);
+        resetBtn.setText(tr(UiStrings.K_RESET_DEFAULTS));
+        resetBtn.setTextColor(COL_ON_ERROR_CONTAINER);
+        resetBtn.setTextSize(12.5f);
         resetBtn.setTypeface(Typeface.DEFAULT_BOLD);
         resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setMaxLines(2);
+        resetBtn.setMinHeight(dp(46));
         resetBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
-        resetBtn.setBackground(pillBtnBg(0x28FF5252, 0x88FF5252));
+        resetBtn.setBackground(pillBtnBg(COL_ERROR_CONTAINER, COL_ERROR));
+        MotionDirector.attachMicroTap(resetBtn, 0.96f);
         LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rbLp.topMargin = dp(10);
         resetBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                BlurPrefs.resetDefaults(prefs, isEs);
+                MotionDirector.hapticConfirm(v);
+                BlurPrefs.resetDefaults(prefs, langPref);
                 refreshLivePreview();
                 Toast.makeText(MainActivity.this,
-                        t("Valores predeterminados restablecidos", "Defaults restored"),
+                        tr(UiStrings.K_DEFAULTS_RESTORED),
                         Toast.LENGTH_SHORT).show();
                 recreate();
             }
         });
-        root.addView(resetBtn, rbLp);
+        rootCard.addView(resetBtn, rbLp);
 
         TextView tip = new TextView(this);
-        tip.setText(t(
-                "Sin permiso 'su' requerido. Los cambios de diseño se aplican en tiempo real en System UI (puede tardar ~2s tras volver al panel).",
-                "No 'su' permission required. Style adjustments apply dynamically in System UI (~2s after returning to the panel)."));
-        tip.setTextColor(0xFF9FB4CC);
-        tip.setTextSize(12f);
+        tip.setText(tr(UiStrings.K_LIVE_TIP));
+        tip.setTextColor(COL_ON_SURFACE_VARIANT);
+        tip.setTextSize(11.5f);
         tip.setGravity(Gravity.CENTER);
         tip.setPadding(dp(4), dp(10), dp(4), 0);
-        root.addView(tip);
+        rootCard.addView(tip);
+
+        // Card 2: Soporte ElKing Tech (Updates, Bug Report, Telegram, PayPal, Contacto)
+        LinearLayout supportCard = createGlassCard(0xCCFFD54F, 0x7700E5FF);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        spLp.topMargin = dp(12);
+        panel.addView(supportCard, spLp);
+        addSectionTitle(supportCard, tr(UiStrings.K_SUPPORT_TITLE), COL_SECONDARY);
 
         LinearLayout ghActionRow = new LinearLayout(this);
         ghActionRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams garLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        garLp.topMargin = dp(12);
-        root.addView(ghActionRow, garLp);
+        supportCard.addView(ghActionRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView checkUpdBtn = new TextView(this);
-        checkUpdBtn.setText(t("Buscar actualizaciones", "Check Updates"));
-        checkUpdBtn.setTextColor(0xFF00E5FF);
-        checkUpdBtn.setTextSize(12.5f);
+        checkUpdBtn.setText(tr(UiStrings.K_CHECK_UPDATES));
+        checkUpdBtn.setTextColor(COL_PRIMARY);
+        checkUpdBtn.setTextSize(12f);
         checkUpdBtn.setTypeface(Typeface.DEFAULT_BOLD);
         checkUpdBtn.setGravity(Gravity.CENTER);
-        checkUpdBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
-        checkUpdBtn.setBackground(pillBtnBg(0x2200E5FF, 0x8800E5FF));
+        checkUpdBtn.setMaxLines(2);
+        checkUpdBtn.setMinHeight(dp(46));
+        checkUpdBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        checkUpdBtn.setBackground(pillBtnBg(COL_PRIMARY_CONTAINER, COL_PRIMARY));
+        MotionDirector.attachMicroTap(checkUpdBtn, 0.95f);
         checkUpdBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -467,17 +929,21 @@ public class MainActivity extends Activity {
         ghActionRow.addView(checkUpdBtn, cuLp);
 
         TextView bugBtn = new TextView(this);
-        bugBtn.setText(t("Reportar Bug", "Report Bug"));
-        bugBtn.setTextColor(0xFFD4AF37);
-        bugBtn.setTextSize(12.5f);
+        bugBtn.setText(tr(UiStrings.K_REPORT_BUG));
+        bugBtn.setTextColor(COL_SECONDARY);
+        bugBtn.setTextSize(12f);
         bugBtn.setTypeface(Typeface.DEFAULT_BOLD);
         bugBtn.setGravity(Gravity.CENTER);
-        bugBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
-        bugBtn.setBackground(pillBtnBg(0x22D4AF37, 0x88D4AF37));
+        bugBtn.setMaxLines(2);
+        bugBtn.setMinHeight(dp(46));
+        bugBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        bugBtn.setBackground(pillBtnBg(COL_SECONDARY_CONTAINER, COL_SECONDARY));
+        MotionDirector.attachMicroTap(bugBtn, 0.95f);
         bugBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openUrl(UpdateChecker.BUG_REPORT_URL);
+                DiagnosticReportExporter.showBugReportDialog(
+                        MainActivity.this, APP_VERSION, readCurrentConfig(), langCode);
             }
         });
         ghActionRow.addView(bugBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -487,16 +953,19 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         crLp.topMargin = dp(10);
-        root.addView(communityRow, crLp);
+        supportCard.addView(communityRow, crLp);
 
         TextView tgBtn = new TextView(this);
-        tgBtn.setText(t("Canal @ElKingTechSolutions", "Telegram Channel"));
-        tgBtn.setTextColor(0xFF00E5FF);
-        tgBtn.setTextSize(12.5f);
+        tgBtn.setText(tr(UiStrings.K_TELEGRAM_CHANNEL));
+        tgBtn.setTextColor(COL_PRIMARY);
+        tgBtn.setTextSize(12f);
         tgBtn.setTypeface(Typeface.DEFAULT_BOLD);
         tgBtn.setGravity(Gravity.CENTER);
-        tgBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
-        tgBtn.setBackground(pillBtnBg(0xFF151E2E, 0x8800E5FF));
+        tgBtn.setMaxLines(2);
+        tgBtn.setMinHeight(dp(46));
+        tgBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        tgBtn.setBackground(pillBtnBg(COL_SURFACE_HIGH, COL_OUTLINE));
+        MotionDirector.attachMicroTap(tgBtn, 0.95f);
         tgBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -508,13 +977,16 @@ public class MainActivity extends Activity {
         communityRow.addView(tgBtn, tgColLp);
 
         TextView donateBtn = new TextView(this);
-        donateBtn.setText(t("☕ Donar / Café", "☕ Buy a Coffee"));
-        donateBtn.setTextColor(0xFFFFD54F);
-        donateBtn.setTextSize(12.5f);
+        donateBtn.setText(tr(UiStrings.K_DONATE));
+        donateBtn.setTextColor(COL_SECONDARY);
+        donateBtn.setTextSize(12f);
         donateBtn.setTypeface(Typeface.DEFAULT_BOLD);
         donateBtn.setGravity(Gravity.CENTER);
-        donateBtn.setPadding(dp(8), dp(11), dp(8), dp(11));
-        donateBtn.setBackground(pillBtnBg(0x28D4AF37, 0xAAD4AF37));
+        donateBtn.setMaxLines(2);
+        donateBtn.setMinHeight(dp(46));
+        donateBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        donateBtn.setBackground(pillBtnBg(COL_SECONDARY_CONTAINER, COL_SECONDARY));
+        MotionDirector.attachMicroTap(donateBtn, 0.95f);
         donateBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -523,48 +995,40 @@ public class MainActivity extends Activity {
         });
         communityRow.addView(donateBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 7. Mini-banner limpio de Soporte y Proyectos
-        LinearLayout supportBanner = new LinearLayout(this);
-        supportBanner.setOrientation(LinearLayout.VERTICAL);
-        supportBanner.setBackground(cardBg(0x66D4AF37));
-        supportBanner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        // Mini-banner de soporte y proyectos (DIRECT_CONTACT_URL)
+        LinearLayout bannerBox = new LinearLayout(this);
+        bannerBox.setOrientation(LinearLayout.VERTICAL);
+        bannerBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+        bannerBox.setBackground(surfaceRowBg());
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sbLp.topMargin = dp(12);
-
-        TextView sbTag = new TextView(this);
-        sbTag.setText(t("ELKING TECH SOLUTIONS • SOPORTE & PROYECTOS", "ELKING TECH SOLUTIONS • SUPPORT & PROJECTS"));
-        sbTag.setTextColor(0xFFD4AF37);
-        sbTag.setTextSize(10.5f);
-        sbTag.setTypeface(Typeface.DEFAULT_BOLD);
-        supportBanner.addView(sbTag);
+        sbLp.topMargin = dp(10);
 
         TextView sbTitle = new TextView(this);
-        sbTitle.setText(t("¿Necesitas soporte o tienes algún proyecto en mente?",
-                "Need support or have a project in mind?"));
-        sbTitle.setTextColor(Color.WHITE);
-        sbTitle.setTextSize(13.5f);
+        sbTitle.setText(tr(UiStrings.K_BANNER_TITLE));
+        sbTitle.setTextColor(COL_ON_SURFACE);
+        sbTitle.setTextSize(13f);
         sbTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        sbTitle.setPadding(0, dp(4), 0, dp(2));
-        supportBanner.addView(sbTitle);
+        bannerBox.addView(sbTitle);
 
         TextView sbSub = new TextView(this);
-        sbSub.setText(t("Apps a medida • Módulos Android • Desbrick remoto AMT",
-                "Custom Apps • Android Modules • Remote AMT Unbrick"));
-        sbSub.setTextColor(0xFFA9C0D8);
+        sbSub.setText(tr(UiStrings.K_BANNER_SUB));
+        sbSub.setTextColor(COL_ON_SURFACE_VARIANT);
         sbSub.setTextSize(11.5f);
-        sbSub.setPadding(0, 0, 0, dp(10));
-        supportBanner.addView(sbSub);
+        sbSub.setPadding(0, dp(2), 0, dp(8));
+        bannerBox.addView(sbSub);
 
         TextView sbCta = new TextView(this);
-        sbCta.setText(t("ESCRÍBENOS / CONTACT US →", "CONTACT US →"));
-        sbCta.setTextColor(0xFF00E5FF);
+        sbCta.setText(tr(UiStrings.K_BANNER_CTA));
+        sbCta.setTextColor(COL_ON_SURFACE);
         sbCta.setTextSize(12f);
         sbCta.setTypeface(Typeface.DEFAULT_BOLD);
         sbCta.setGravity(Gravity.CENTER);
+        sbCta.setMinHeight(dp(40));
         sbCta.setPadding(dp(10), dp(9), dp(10), dp(9));
-        sbCta.setBackground(pillBtnBg(0x2200E5FF, 0x8800E5FF));
-        supportBanner.addView(sbCta);
+        sbCta.setBackground(pillBtnBg(COL_SURFACE_HIGH, COL_OUTLINE));
+        MotionDirector.attachMicroTap(sbCta, 0.96f);
+        bannerBox.addView(sbCta);
 
         View.OnClickListener openContact = new View.OnClickListener() {
             @Override
@@ -572,11 +1036,91 @@ public class MainActivity extends Activity {
                 openUrl(DIRECT_CONTACT_URL);
             }
         };
-        supportBanner.setOnClickListener(openContact);
+        bannerBox.setOnClickListener(openContact);
         sbCta.setOnClickListener(openContact);
-        root.addView(supportBanner, sbLp);
+        supportCard.addView(bannerBox, sbLp);
 
-        setContentView(rootScroll);
+        return panel;
+    }
+
+    private void buildFloatingDock(FrameLayout parent) {
+        dockWrapper = new FrameLayout(this);
+        dockWrapper.setPadding(dp(16), 0, dp(16), 0);
+        dockWrapper.setClipChildren(false);
+        dockWrapper.setClipToPadding(false);
+
+        dockView = new LiquidGlassDockView(this, new String[]{"Studio", "Surfaces", "Optics", "System"});
+        dockBackdropHost = new LiquidGlassBackdropHost(rootContainer, rootScroll, thermalGovernor);
+        dockView.attachBackdropHost(dockBackdropHost);
+        dockView.setRenderRoutePref(prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO));
+        dockView.setOnTabSelectedListener(new LiquidGlassDockView.OnTabSelectedListener() {
+            @Override
+            public void onTabSelected(int index) {
+                switchTab(index, true);
+            }
+        });
+
+        FrameLayout.LayoutParams dockInnerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(68), Gravity.CENTER);
+        dockWrapper.addView(dockView, dockInnerLp);
+
+        FrameLayout.LayoutParams wrapLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        wrapLp.bottomMargin = dp(16);
+        parent.addView(dockWrapper, wrapLp);
+    }
+
+    private void switchTab(int targetIdx, boolean animate) {
+        activeTab = targetIdx;
+        if (dockView != null) {
+            dockView.selectTab(targetIdx, animate);
+        }
+        for (int i = 0; i < 4; i++) {
+            boolean selected = (i == targetIdx);
+            LinearLayout panel = tabPanels[i];
+            panel.animate().cancel();
+            if (selected) {
+                panel.setVisibility(View.VISIBLE);
+                if (!animate) {
+                    panel.setAlpha(1f);
+                    panel.setTranslationY(0f);
+                } else {
+                    MotionDirector.animateTabEnter(panel, dpf(8f));
+                }
+            } else {
+                panel.setVisibility(View.GONE);
+                panel.setAlpha(0f);
+                panel.setTranslationY(0f);
+            }
+        }
+        if (rootScroll != null && animate) {
+            rootScroll.scrollTo(0, 0);
+        }
+        if (dockBackdropHost != null && rootContainer != null) {
+            rootContainer.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (dockBackdropHost != null) {
+                        dockBackdropHost.invalidateBackdrop();
+                    }
+                }
+            });
+        }
+    }
+
+    private LinearLayout createTabPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        return panel;
+    }
+
+    private LinearLayout createGlassCard(int startStroke, int endStroke) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(glassCardBg(24f, 1.15f, COL_SURFACE_CARD, startStroke, endStroke));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        return card;
     }
 
     private void openUrl(String url) {
@@ -585,10 +1129,103 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    private void showLanguageDialog() {
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(16), dp(18), dp(16));
+        box.setBackground(glassCardBg(24f, 1.25f, 0xF00C1420, 0xD800E5FF, 0xA8D4AF37));
+
+        TextView title = new TextView(this);
+        title.setText(tr(UiStrings.K_LANG_DIALOG_TITLE));
+        title.setTextColor(COL_PRIMARY);
+        title.setTextSize(15.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, dp(10));
+        box.addView(title);
+
+        ScrollView listScroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        listScroll.addView(list);
+
+        addLanguageOptionRow(list, dlg, UiStrings.LANG_AUTO, tr(UiStrings.K_LANG_SYSTEM_AUTO), false);
+        for (int i = 0; i < UiStrings.LANG_COUNT; i++) {
+            addLanguageOptionRow(list, dlg, UiStrings.SUPPORTED_CODES[i], UiStrings.NATIVE_ENDONYMS[i], true);
+        }
+
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lsLp.bottomMargin = dp(10);
+        box.addView(listScroll, lsLp);
+
+        TextView closeBtn = new TextView(this);
+        closeBtn.setText(tr(UiStrings.K_CLOSE));
+        closeBtn.setTextColor(COL_ON_PRIMARY);
+        closeBtn.setTextSize(12.5f);
+        closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setMinHeight(dp(42));
+        closeBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        closeBtn.setBackground(pillBtnBg(COL_PRIMARY, Color.TRANSPARENT));
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        box.addView(closeBtn);
+
+        dlg.setContentView(box);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            // Ancho explícito (~88 % de pantalla) para evitar columna angosta en Dialog sin tema.
+            int dlgWidth = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            w.setLayout(dlgWidth, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
+    }
+
+    private void addLanguageOptionRow(
+            LinearLayout parent, final Dialog dlg, final String code, String label, boolean topGap) {
+        boolean selected = code.equalsIgnoreCase(langPref);
+        TextView row = new TextView(this);
+        row.setText(selected ? ("●  " + label) : label);
+        row.setTextColor(selected ? COL_PRIMARY : COL_ON_SURFACE);
+        row.setTextSize(13.5f);
+        row.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        row.setMinHeight(dp(44));
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        row.setBackground(selected
+                ? pillBtnBg(COL_PRIMARY_CONTAINER, COL_PRIMARY)
+                : surfaceRowBg());
+        MotionDirector.attachMicroTap(row, 0.96f);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticConfirm(v);
+                dlg.dismiss();
+                if (!code.equalsIgnoreCase(langPref)) {
+                    BlurPrefs.setLangPref(prefs, code);
+                    recreate();
+                }
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (topGap) lp.topMargin = dp(6);
+        parent.addView(row, lp);
+    }
+
     private void runUpdateCheck(final boolean manual) {
         if (manual) {
             Toast.makeText(this,
-                    t("Buscando actualizaciones en GitHub...", "Checking GitHub for updates..."),
+                    tr(UiStrings.K_UPD_CHECKING),
                     Toast.LENGTH_SHORT).show();
         }
         UpdateChecker.check(this, APP_VERSION, new UpdateChecker.Callback() {
@@ -598,8 +1235,7 @@ public class MainActivity extends Activity {
                 if (res.error != null) {
                     if (manual) {
                         Toast.makeText(MainActivity.this,
-                                t("Sin conexión o límite de GitHub (" + res.error + ")",
-                                        "Offline or GitHub rate limit (" + res.error + ")"),
+                                trFmt(UiStrings.K_UPD_ERROR, res.error),
                                 Toast.LENGTH_SHORT).show();
                     }
                     return;
@@ -608,13 +1244,10 @@ public class MainActivity extends Activity {
                     pendingDownloadUrl = res.downloadUrl;
                     if (updateCard != null) {
                         String kind = res.isPrerelease ? " (Beta)" : "";
-                        updateTitleTv.setText(t(
-                                "Nueva actualización disponible: " + res.latestTag + kind,
-                                "New update available: " + res.latestTag + kind));
+                        updateTitleTv.setText(trFmt(UiStrings.K_UPD_AVAILABLE, res.latestTag, kind));
                         String notes = (res.changelog != null && !res.changelog.isEmpty())
                                 ? res.changelog
-                                : t("Toca abajo para descargar el APK más reciente desde GitHub.",
-                                        "Tap below to download the latest APK from GitHub.");
+                                : tr(UiStrings.K_UPD_NOTES_FALLBACK);
                         updateBodyTv.setText(notes);
                         updateCard.setVisibility(View.VISIBLE);
                     }
@@ -623,8 +1256,7 @@ public class MainActivity extends Activity {
                     }
                 } else if (manual) {
                     Toast.makeText(MainActivity.this,
-                            t("Tienes la última versión (v" + APP_VERSION + ")",
-                                    "You are on the latest version (v" + APP_VERSION + ")"),
+                            trFmt(UiStrings.K_UPD_LATEST, APP_VERSION),
                             Toast.LENGTH_SHORT).show();
                 }
             }
@@ -643,9 +1275,8 @@ public class MainActivity extends Activity {
 
         boolean frosted = (cfg.style == BlurPrefs.STYLE_FROSTED);
         TextView h = new TextView(this);
-        h.setText(t("Actualización disponible • " + res.latestTag,
-                "Update available • " + res.latestTag));
-        h.setTextColor(frosted ? 0xFF07101E : 0xFFD4AF37);
+        h.setText(trFmt(UiStrings.K_UPD_DLG_TITLE, res.latestTag));
+        h.setTextColor(frosted ? 0xFF07101E : COL_SECONDARY);
         h.setTextSize(16f);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(h);
@@ -653,21 +1284,20 @@ public class MainActivity extends Activity {
         TextView body = new TextView(this);
         body.setText((res.changelog != null && !res.changelog.isEmpty())
                 ? res.changelog
-                : t("Hay una nueva versión disponible en GitHub Releases.",
-                        "A new release is available on GitHub Releases."));
+                : tr(UiStrings.K_UPD_DLG_FALLBACK));
         body.setTextColor(frosted ? 0xFF0E1B2E : Color.WHITE);
         body.setTextSize(13f);
         body.setPadding(0, dp(10), 0, dp(16));
         box.addView(body);
 
         TextView dlBtn = new TextView(this);
-        dlBtn.setText(t("DESCARGAR APK", "DOWNLOAD APK"));
-        dlBtn.setTextColor(0xFF070B12);
+        dlBtn.setText(tr(UiStrings.K_DOWNLOAD_APK));
+        dlBtn.setTextColor(COL_ON_PRIMARY);
         dlBtn.setTextSize(13f);
         dlBtn.setTypeface(Typeface.DEFAULT_BOLD);
         dlBtn.setGravity(Gravity.CENTER);
         dlBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
-        dlBtn.setBackground(pillBtnBg(0xFF00E5FF, 0xFFFFFFFF));
+        dlBtn.setBackground(pillBtnBg(COL_PRIMARY, Color.TRANSPARENT));
         dlBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -681,6 +1311,9 @@ public class MainActivity extends Activity {
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            // Ancho explícito (~88 % de pantalla) para evitar columna angosta en Dialog sin tema.
+            int dlgWidth = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            w.setLayout(dlgWidth, WindowManager.LayoutParams.WRAP_CONTENT);
         }
         dlg.show();
     }
@@ -698,29 +1331,27 @@ public class MainActivity extends Activity {
         boolean frosted = (cfg.style == BlurPrefs.STYLE_FROSTED);
         TextView h = new TextView(this);
         h.setText("ElKing Tech • Liquid Glass v" + APP_VERSION);
-        h.setTextColor(frosted ? 0xFF07101E : 0xFFD4AF37);
+        h.setTextColor(frosted ? 0xFF07101E : COL_SECONDARY);
         h.setTextSize(16f);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(h);
 
         float dim = Math.max(0.10f, Math.min(0.68f, 0.14f + (cfg.shadowPct / 150f) * 0.48f));
         TextView body = new TextView(this);
-        body.setText(t(
-                "Vista previa óptica (Blur: " + cfg.blurRadius + "px • Refracción: " + cfg.refractionPct + "% • Rim: " + cfg.rimPct + "%).\nObserva el desenfoque GPU detrás de este diálogo Liquid Glass.",
-                "Optical preview (Blur: " + cfg.blurRadius + "px • Refraction: " + cfg.refractionPct + "% • Rim: " + cfg.rimPct + "%).\nNotice the smooth GPU blur behind this Liquid Glass dialog."));
+        body.setText(trFmt(UiStrings.K_PREVIEW_DLG_BODY, cfg.blurRadius, cfg.refractionPct, cfg.rimPct));
         body.setTextColor(frosted ? 0xFF0E1B2E : Color.WHITE);
         body.setTextSize(13f);
         body.setPadding(0, dp(10), 0, dp(16));
         box.addView(body);
 
         TextView close = new TextView(this);
-        close.setText(t("CERRAR", "CLOSE"));
-        close.setTextColor(0xFF070B12);
+        close.setText(tr(UiStrings.K_CLOSE));
+        close.setTextColor(COL_ON_PRIMARY);
         close.setTextSize(13f);
         close.setTypeface(Typeface.DEFAULT_BOLD);
         close.setGravity(Gravity.CENTER);
         close.setPadding(dp(14), dp(10), dp(14), dp(10));
-        close.setBackground(pillBtnBg(0xFF00E5FF, 0xFFFFFFFF));
+        close.setBackground(pillBtnBg(COL_PRIMARY, Color.TRANSPARENT));
         close.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -734,26 +1365,26 @@ public class MainActivity extends Activity {
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             if (Build.VERSION.SDK_INT >= 31) {
-                w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                WindowManager.LayoutParams lp = w.getAttributes();
-                lp.setBlurBehindRadius(cfg.blurRadius);
-                lp.dimAmount = dim;
-                w.setAttributes(lp);
-                w.setBackgroundBlurRadius(cfg.blurRadius);
+                ApiCompat.applyWindowBlur(w, cfg.blurRadius, dim, true, true);
             }
         }
 
-        if (Build.VERSION.SDK_INT >= 31 && rootScroll != null) {
-            float gpuR = Math.max(4f, cfg.blurRadius * 0.55f);
-            rootScroll.setRenderEffect(RenderEffect.createBlurEffect(gpuR, gpuR, Shader.TileMode.CLAMP));
+        // Aplicar desenfoque GPU sobre el nuevo contenedor raíz (incluye el dock flotante)
+        final View blurTarget = (rootContainer != null) ? rootContainer : rootScroll;
+        if (Build.VERSION.SDK_INT >= 31 && blurTarget != null) {
+            float density = getResources().getDisplayMetrics().density;
+            float blurDp = Math.max(4f, (cfg.blurRadius / Math.max(0.5f, density)) * 0.65f);
+            RenderEffect cappedBlur = LiquidGlassMasterShader.buildCappedBlurChain(blurDp, density);
+            if (cappedBlur != null) {
+                ApiCompat.setViewRenderEffect(blurTarget, cappedBlur);
+            }
         }
 
         dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface dialog) {
-                if (Build.VERSION.SDK_INT >= 31 && rootScroll != null) {
-                    rootScroll.setRenderEffect(null);
+                if (Build.VERSION.SDK_INT >= 31 && blurTarget != null) {
+                    ApiCompat.setViewRenderEffect(blurTarget, null);
                 }
             }
         });
@@ -761,21 +1392,23 @@ public class MainActivity extends Activity {
         dlg.show();
     }
 
-    private void addSectionTitle(LinearLayout parent, String text) {
+    private void addSectionTitle(LinearLayout parent, String text, int color) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(0xFF00E5FF);
+        tv.setTextColor(color);
         tv.setTextSize(11.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(0, dp(2), 0, dp(8));
+        tv.setPadding(0, dp(2), 0, dp(10));
         parent.addView(tv);
     }
 
-    private void addToggle(LinearLayout parent, final String key, boolean defVal, String title, String sub) {
+    private void addToggleRow(LinearLayout parent, final String key, boolean defVal,
+                              String title, String sub, boolean topGap) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(8), 0, dp(8));
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setBackground(surfaceRowBg());
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -784,90 +1417,230 @@ public class MainActivity extends Activity {
 
         TextView tvT = new TextView(this);
         tvT.setText(title);
-        tvT.setTextColor(Color.WHITE);
-        tvT.setTextSize(14f);
+        tvT.setTextColor(COL_ON_SURFACE);
+        tvT.setTextSize(13.5f);
         tvT.setTypeface(Typeface.DEFAULT_BOLD);
         textCol.addView(tvT);
 
         TextView tvS = new TextView(this);
         tvS.setText(sub);
-        tvS.setTextColor(0xFF8FA5BE);
+        tvS.setTextColor(COL_ON_SURFACE_VARIANT);
         tvS.setTextSize(11.5f);
         textCol.addView(tvS);
 
         row.addView(textCol, colLp);
 
-        Switch sw = new Switch(this);
-        sw.setChecked(prefs.getBoolean(key, defVal));
-        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+        LiquidGlassSwitchView sw = new LiquidGlassSwitchView(this);
+        sw.setContentDescription(title);
+        sw.setChecked(prefs.getBoolean(key, defVal), false);
+        sw.setOnCheckedChangeListener(new LiquidGlassSwitchView.OnCheckedChangeListener() {
             @Override
-            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+            public void onCheckedChanged(LiquidGlassSwitchView view, boolean isChecked) {
                 prefs.edit().putBoolean(key, isChecked).apply();
             }
         });
         row.addView(sw);
-        parent.addView(row);
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (topGap) rowLp.topMargin = dp(8);
+        parent.addView(row, rowLp);
     }
 
     private void addIntSlider(LinearLayout parent, final String key, int defVal,
                               final int minVal, final int maxVal, final String title, final String unit) {
         int cur = prefs.getInt(key, defVal);
-        final TextView label = new TextView(this);
-        label.setText(String.format(Locale.US, "%s: %d %s", title, cur, unit));
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(13f);
-        label.setPadding(0, dp(8), 0, dp(2));
-        parent.addView(label);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setPadding(0, dp(8), 0, dp(2));
 
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(maxVal - minVal);
-        sb.setProgress(Math.max(0, Math.min(maxVal - minVal, cur - minVal)));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        TextView titleTv = new TextView(this);
+        titleTv.setText(title);
+        titleTv.setTextColor(COL_ON_SURFACE);
+        titleTv.setTextSize(13.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        labelRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView valueTv = new TextView(this);
+        valueTv.setText(String.format(Locale.US, "%d %s", cur, unit));
+        valueTv.setTextDirection(View.TEXT_DIRECTION_LTR);
+        valueTv.setTextColor(COL_PRIMARY);
+        valueTv.setTextSize(12.5f);
+        valueTv.setTypeface(Typeface.MONOSPACE);
+        labelRow.addView(valueTv);
+        parent.addView(labelRow);
+
+        LiquidGlassSliderView sb = new LiquidGlassSliderView(this);
+        sb.setRange(minVal, maxVal);
+        sb.setValue(cur);
+        sb.setOnValueChangeListener(new LiquidGlassSliderView.OnValueChangeListener() {
             @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int val = minVal + progress;
-                label.setText(String.format(Locale.US, "%s: %d %s", title, val, unit));
+            public void onValueChanged(int value, boolean fromUser) {
+                valueTv.setText(String.format(Locale.US, "%d %s", value, unit));
                 if (fromUser) {
-                    prefs.edit().putInt(key, val).apply();
+                    prefs.edit().putInt(key, value).apply();
                     refreshLivePreview();
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
-        parent.addView(sb);
+        parent.addView(sb, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
     }
 
     private void refreshStatus() {
         boolean xposedReady = BlurPrefs.isWorldReadableActive(this);
         if (xposedReady) {
-            xposedStatusTv.setText(t("● LSPosed / Vector Activo (XSharedPreferences listo)",
-                    "● LSPosed / Vector Active (XSharedPreferences ready)"));
-            xposedStatusTv.setTextColor(0xFF00E676);
+            xposedStatusTv.setText(tr(UiStrings.K_STATUS_XPOSED_OK));
+            xposedStatusTv.setTextColor(COL_SUCCESS);
         } else {
-            xposedStatusTv.setText(t("● Activa ElKing BlurUI en LSPosed / Vector",
-                    "● Enable ElKing BlurUI inside LSPosed / Vector"));
-            xposedStatusTv.setTextColor(0xFFFFD54F);
+            xposedStatusTv.setText(tr(UiStrings.K_STATUS_XPOSED_OFF));
+            xposedStatusTv.setTextColor(COL_SECONDARY);
         }
 
         boolean agslReady = Build.VERSION.SDK_INT >= 33;
         boolean hwBlur = false;
         if (Build.VERSION.SDK_INT >= 31) {
             try {
-                hwBlur = getWindowManager().isCrossWindowBlurEnabled();
+                hwBlur = ApiCompat.isCrossWindowBlurEnabled(getWindowManager());
             } catch (Throwable ignored) {}
         }
         if (hwBlur) {
-            hwBlurStatusTv.setText(t("✔ Blur nativo + GPU RenderEffect" + (agslReady ? " + AGSL activos" : " activos"),
-                    "✔ Native blur + GPU RenderEffect" + (agslReady ? " + AGSL active" : " active")));
-            hwBlurStatusTv.setTextColor(0xFF00E5FF);
+            hwBlurStatusTv.setText(tr(agslReady ? UiStrings.K_STATUS_HW_BLUR_AGSL : UiStrings.K_STATUS_HW_BLUR_ONLY));
         } else {
-            hwBlurStatusTv.setText(t("✔ RenderEffect GPU" + (agslReady ? " + Refracción AGSL activos" : " activo") + " (Android 13–16)",
-                    "✔ GPU RenderEffect" + (agslReady ? " + AGSL Refraction active" : " active") + " (Android 13–16)"));
-            hwBlurStatusTv.setTextColor(0xFF00E5FF);
+            hwBlurStatusTv.setText(tr(agslReady ? UiStrings.K_STATUS_GPU_AGSL : UiStrings.K_STATUS_GPU_ONLY));
         }
+        hwBlurStatusTv.setTextColor(COL_PRIMARY);
+
+        String romSummary = RomDetector.getSummary();
         if (romInfoTv != null) {
-            romInfoTv.setText(t("Sistema detectado: ", "Detected OS: ") + RomDetector.getSummary());
+            romInfoTv.setText(tr(UiStrings.K_DETECTED_OS) + romSummary);
         }
+        if (headerSubtitleTv != null) {
+            headerSubtitleTv.setText(romSummary);
+        }
+    }
+
+    private void restartSystemUiWithRoot() {
+        Toast.makeText(this,
+                tr(UiStrings.K_RESTARTING_SYSUI),
+                Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int code = -1;
+                try {
+                    Process p = Runtime.getRuntime().exec(new String[]{
+                            "su", "-c", "pkill -f com.android.systemui || killall com.android.systemui || kill $(pidof com.android.systemui)"
+                    });
+                    code = p.waitFor();
+                } catch (Throwable ignored) {}
+                final boolean ok = (code == 0);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!ok) {
+                            Toast.makeText(MainActivity.this,
+                                    tr(UiStrings.K_ROOT_DENIED),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Fondo oscuro AMOLED con destellos radiales suaves (replica .lg-silk-bg sin GC por frame). */
+    private static final class SilkBackgroundDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Shader orbCyanTop;
+        private Shader orbGoldRight;
+        private Shader orbCyanBottom;
+
+        @Override
+        protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            float w = Math.max(1f, bounds.width());
+            float h = Math.max(1f, bounds.height());
+            orbCyanTop = new RadialGradient(w * 0.20f, h * 0.14f, Math.max(w, h) * 0.42f,
+                    new int[]{0x3800E5FF, Color.TRANSPARENT}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+            orbGoldRight = new RadialGradient(w * 0.84f, h * 0.24f, Math.max(w, h) * 0.40f,
+                    new int[]{0x2CD4AF37, Color.TRANSPARENT}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+            orbCyanBottom = new RadialGradient(w * 0.50f, h * 0.82f, Math.max(w, h) * 0.48f,
+                    new int[]{0x2400E5FF, Color.TRANSPARENT}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            paint.setShader(null);
+            paint.setColor(COL_BG);
+            canvas.drawRect(b, paint);
+            if (orbCyanTop != null) {
+                paint.setShader(orbCyanTop);
+                canvas.drawRect(b, paint);
+            }
+            if (orbGoldRight != null) {
+                paint.setShader(orbGoldRight);
+                canvas.drawRect(b, paint);
+            }
+            if (orbCyanBottom != null) {
+                paint.setShader(orbCyanBottom);
+                canvas.drawRect(b, paint);
+            }
+            paint.setShader(null);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter colorFilter) {}
+        @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+    }
+
+    /** Tarjeta ahumada con borde especular diagonal cyan -> sutil -> dorado (cero asignaciones en draw). */
+    private static final class SpecularCardDrawable extends Drawable {
+        private final int fillColor;
+        private final float radiusPx;
+        private final float strokePx;
+        private final int startStroke;
+        private final int endStroke;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        SpecularCardDrawable(int fillColor, float radiusPx, float strokePx, int startStroke, int endStroke) {
+            this.fillColor = fillColor;
+            this.radiusPx = radiusPx;
+            this.strokePx = strokePx;
+            this.startStroke = startStroke;
+            this.endStroke = endStroke;
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(fillColor);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(strokePx);
+        }
+
+        @Override
+        protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            float half = strokePx * 0.5f;
+            rect.set(bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom - half);
+            float w = Math.max(1f, rect.width());
+            float h = Math.max(1f, rect.height());
+            strokePaint.setShader(new LinearGradient(
+                    rect.left, rect.top, rect.left + w, rect.top + h,
+                    new int[]{startStroke, 0x16FFFFFF, 0x0AFFFFFF, endStroke},
+                    new float[]{0f, 0.30f, 0.68f, 1f},
+                    Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float effR = Math.min(radiusPx, Math.min(rect.width(), rect.height()) * 0.5f);
+            canvas.drawRoundRect(rect, effR, effR, fillPaint);
+            canvas.drawRoundRect(rect, effR, effR, strokePaint);
+        }
+
+        @Override public void setAlpha(int alpha) { fillPaint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter colorFilter) { fillPaint.setColorFilter(colorFilter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }

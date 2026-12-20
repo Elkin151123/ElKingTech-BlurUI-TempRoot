@@ -18,6 +18,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -42,6 +43,7 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
+import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -49,7 +51,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import com.elkingtech.blurui.compat.ApiCompat;
+import com.elkingtech.blurui.diag.ElKingDiagLogger;
 import com.elkingtech.blurui.glass.LiquidGlassRenderer;
+import com.elkingtech.blurui.motion.MotionDirector;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.ref.WeakReference;
@@ -206,7 +211,19 @@ public final class IosControlCenterPager {
         if (st == null || !st.active || st.qcPanel == null || !st.qcPanel.isShown() || ev == null) {
             return false;
         }
+        // Permite cerrar el panel completo deslizando hacia arriba desde la barra inferior (estilo iPhone).
+        int screenH = st.qcPanel.getResources().getDisplayMetrics().heightPixels;
+        if (ev.getRawY() > screenH - (64f * st.density)) {
+            return false;
+        }
         if (st.currentPage > 0) {
+            return true;
+        }
+        // En Controles cerca del final, evita que QCPanelView cierre el panel al deslizar hacia arriba.
+        if (st.currentPage == 0 && st.contentScroller != null
+                && !st.contentScroller.canScrollVertically(1)
+                && ev.getActionMasked() == MotionEvent.ACTION_MOVE
+                && (ev.getRawY() - st.downY) < -(18f * st.density)) {
             return true;
         }
         if (st.pageRail != null && st.pageRail.getVisibility() == View.VISIBLE
@@ -268,20 +285,35 @@ public final class IosControlCenterPager {
                 return;
             }
             ViewParent p = scroller.getParent();
-            if (!(p instanceof FrameLayout)) {
+            FrameLayout panelRoot = null;
+            ViewParent walk = p;
+            int pGuard = 0;
+            while (walk instanceof View && pGuard < 4) {
+                if (walk instanceof FrameLayout) {
+                    panelRoot = (FrameLayout) walk;
+                    if (walk.getClass().getName().contains("QCPanelView")) {
+                        break;
+                    }
+                }
+                walk = walk.getParent();
+                pGuard++;
+            }
+            if (panelRoot == null) {
                 if (!loggedNullReason) {
                     loggedNullReason = true;
-                    XposedBridge.log("[ElKingBlurUI] Pager skip: scroller parent not FrameLayout: "
-                            + (p != null ? p.getClass().getName() : "null"));
+                    String msg = "Pager skip: scroller ancestor not FrameLayout: "
+                            + (p != null ? p.getClass().getName() : "null");
+                    XposedBridge.log("[ElKingBlurUI] " + msg);
+                    ElKingDiagLogger.logHookResult("IosControlCenterPager", false, msg);
                 }
                 return;
             }
             hookScrollerClassOnce(scroller.getClass());
-            FrameLayout panelRoot = (FrameLayout) p;
             PagerState state = getOrCreateState(panelRoot, scroller, cfg, isEs);
             if (state != null) state.update(cfg, active, isEs);
         } catch (Throwable t) {
             XposedBridge.log("[ElKingBlurUI] Pager error: " + Log.getStackTraceString(t));
+            ElKingDiagLogger.logFailureOnce("ios_pager_attach", "attachFromDescendant", t);
         }
     }
 
@@ -338,6 +370,44 @@ public final class IosControlCenterPager {
         Object tag = qcPanel.getTag(TAG_PAGER_STATE);
         if (tag instanceof PagerState) {
             ((PagerState) tag).onDispatchTouch(ev);
+        }
+    }
+
+    /**
+     * Sincroniza la opacidad/escala del paginador con la fracción real de apertura
+     * de ControlCenterController (0f cerrado -> 1f abierto), sin bloquear el gesto.
+     */
+    public static void onExpansionFraction(float fraction) {
+        PagerState state = activePagerRef.get();
+        if (state == null) return;
+        float f = Math.max(0f, Math.min(1f, fraction));
+        if (f <= 0.01f) {
+            CcBackdropProvider.invalidateCache();
+            if (state.pageRail != null) {
+                state.pageRail.setAlpha(0f);
+                state.pageRail.setTranslationX(state.dp(10));
+            }
+            if (state.currentPage != 0) {
+                state.switchToPage(0, false);
+            }
+            return;
+        }
+        if (state.pageRail != null && state.active) {
+            float eased = Math.max(0f, Math.min(1f, (f - 0.15f) / 0.85f));
+            state.pageRail.setAlpha(eased);
+            state.pageRail.setTranslationX((1f - eased) * state.dp(10));
+        }
+        // Si el usuario está en páginas Música/Modos, acoplar su escala suavemente al cierre.
+        if (state.currentPage == 1 && state.musicPage != null) {
+            float s = 0.94f + 0.06f * f;
+            state.musicPage.setAlpha(f);
+            state.musicPage.setScaleX(s);
+            state.musicPage.setScaleY(s);
+        } else if (state.currentPage == 2 && state.modesPage != null) {
+            float s = 0.94f + 0.06f * f;
+            state.modesPage.setAlpha(f);
+            state.modesPage.setScaleX(s);
+            state.modesPage.setScaleY(s);
         }
     }
 
@@ -402,19 +472,21 @@ public final class IosControlCenterPager {
         LinearLayout pageRail;
         final TextView[] railIcons = new TextView[3];
 
-        // Elementos página Música
+        // Elementos página Música (iOS 26 Liquid Glass)
         LinearLayout musicCard;
-        TextView musicHeaderLabel;
-        TextView musicSourceBadge;
         ImageView albumArtView;
         TextView trackTitleTv;
         TextView trackArtistTv;
-        TextView prevBtn;
-        TextView playPauseBtn;
-        TextView nextBtn;
-        SeekBar mediaVolSeek;
-        TextView musicVolValTv;
-        TextView musicNavHint;
+        CleanTrackBar progressBarView;
+        TextView trackElapsedTv;
+        TextView trackRemainingTv;
+        ImageView prevBtn;
+        ImageView playPauseBtn;
+        ImageView nextBtn;
+        CleanTrackBar mediaVolBar;
+        TextView audioOutputPill;
+        TextView musicExternalPill;
+        String activeMediaPkg = null;
 
         // Elementos página Modos
         TextView connTitleTv;
@@ -439,6 +511,7 @@ public final class IosControlCenterPager {
             this.density = Math.max(2.0f, ctx.getResources().getDisplayMetrics().density);
             this.cfg = cfg;
             this.isEs = isEs;
+            CcBackdropProvider.ensureLifecycleReceiver(ctx);
             initTorchMonitor();
             buildOverlayViews();
             installVisibilityWatcher();
@@ -522,20 +595,52 @@ public final class IosControlCenterPager {
                 super(context);
             }
 
+            private void disallowParentIntercept(boolean disallow) {
+                ViewParent p = getParent();
+                while (p != null) {
+                    try {
+                        p.requestDisallowInterceptTouchEvent(disallow);
+                    } catch (Throwable ignored) {}
+                    if (p == qcPanel.getParent()) break;
+                    p = p.getParent();
+                }
+            }
+
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (active && currentPage > 0 && ev != null) {
+                    int a = ev.getActionMasked();
+                    int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+                    boolean inBottomHomeBar = (ev.getRawY() > screenH - dp(64));
+                    if (a == MotionEvent.ACTION_DOWN) {
+                        disallowParentIntercept(!inBottomHomeBar);
+                    } else if (a == MotionEvent.ACTION_MOVE && !inBottomHomeBar) {
+                        disallowParentIntercept(true);
+                    } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                        disallowParentIntercept(false);
+                    }
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+
             @Override
             public boolean onInterceptTouchEvent(MotionEvent ev) {
-                if (!active) return super.onInterceptTouchEvent(ev);
+                if (!active || IosExpandedControlOverlay.isShowing()) return false;
                 int a = ev.getActionMasked();
                 if (a == MotionEvent.ACTION_DOWN) {
                     pageDownX = ev.getRawX();
                     pageDownY = ev.getRawY();
                     dragging = false;
+                    if (isPointInsideSlider(this, pageDownX, pageDownY)) {
+                        return false;
+                    }
                 } else if (a == MotionEvent.ACTION_MOVE) {
                     if (!isPointInsideSlider(this, pageDownX, pageDownY)) {
                         float dy = ev.getRawY() - pageDownY;
                         float dx = ev.getRawX() - pageDownX;
-                        if (Math.abs(dy) > dp(20) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                        if (Math.abs(dy) > dp(18) && Math.abs(dy) > Math.abs(dx) * 1.15f) {
                             dragging = true;
+                            disallowParentIntercept(true);
                             return true;
                         }
                     }
@@ -556,8 +661,9 @@ public final class IosControlCenterPager {
                     float dy = ev.getRawY() - pageDownY;
                     float dx = ev.getRawX() - pageDownX;
                     if (!dragging && !isPointInsideSlider(this, pageDownX, pageDownY)
-                            && Math.abs(dy) > dp(20) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                            && Math.abs(dy) > dp(18) && Math.abs(dy) > Math.abs(dx) * 1.15f) {
                         dragging = true;
+                        disallowParentIntercept(true);
                     }
                     if (dragging) {
                         boolean canGoUp = (currentPage == 1 || currentPage == 2) && dy > 0;
@@ -570,12 +676,13 @@ public final class IosControlCenterPager {
                     }
                     return true;
                 } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    disallowParentIntercept(false);
                     float dy = ev.getRawY() - pageDownY;
                     float dx = ev.getRawX() - pageDownX;
                     boolean wasDragging = dragging;
                     dragging = false;
                     if (wasDragging && a == MotionEvent.ACTION_UP
-                            && Math.abs(dy) >= dp(56) && Math.abs(dy) > Math.abs(dx) * 1.25f) {
+                            && Math.abs(dy) >= dp(42) && Math.abs(dy) > Math.abs(dx) * 1.15f) {
                         if (currentPage == 1) {
                             if (dy < 0) {
                                 switchToPage(2, true);
@@ -606,45 +713,27 @@ public final class IosControlCenterPager {
         }
 
         private void buildOverlayViews() {
-            // Página 1: Música en pantalla completa
+            // Página 1: Música en pantalla completa (fondo 100% transparente)
             musicPage = new SwipeablePageLayout(ctx);
             musicPage.setOrientation(LinearLayout.VERTICAL);
             musicPage.setGravity(Gravity.CENTER);
+            musicPage.setBackgroundColor(Color.TRANSPARENT);
             musicPage.setVisibility(View.GONE);
             musicPage.setAlpha(0f);
 
             FrameLayout.LayoutParams mpLp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            mpLp.setMargins(dp(18), dp(98), dp(42), dp(34));
+            mpLp.setMargins(dp(18), dp(82), dp(36), dp(26));
             qcPanel.addView(musicPage, mpLp);
 
+            // Tarjeta principal en cristal líquido puro (radio concéntrico 32dp, padding 16dp -> 16dp)
             musicCard = new LinearLayout(ctx);
             musicCard.setOrientation(LinearLayout.VERTICAL);
             musicCard.setGravity(Gravity.CENTER_HORIZONTAL);
-            musicCard.setPadding(dp(20), dp(20), dp(20), dp(18));
+            musicCard.setPadding(dp(16), dp(16), dp(16), dp(16));
             musicCard.setClipToOutline(true);
             musicPage.addView(musicCard, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            LinearLayout headerRow = new LinearLayout(ctx);
-            headerRow.setOrientation(LinearLayout.HORIZONTAL);
-            headerRow.setGravity(Gravity.CENTER_VERTICAL);
-            musicCard.addView(headerRow, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            musicHeaderLabel = new TextView(ctx);
-            musicHeaderLabel.setTextColor(0xFFD4AF37);
-            musicHeaderLabel.setTextSize(11.5f);
-            musicHeaderLabel.setTypeface(Typeface.DEFAULT_BOLD);
-            headerRow.addView(musicHeaderLabel, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            musicSourceBadge = new TextView(ctx);
-            musicSourceBadge.setTextColor(0xFF00E5FF);
-            musicSourceBadge.setTextSize(11f);
-            musicSourceBadge.setTypeface(Typeface.DEFAULT_BOLD);
-            musicSourceBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
-            headerRow.addView(musicSourceBadge);
 
             albumArtView = new ImageView(ctx);
             albumArtView.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -652,124 +741,176 @@ public final class IosControlCenterPager {
                 albumArtView.setOutlineProvider(new ViewOutlineProvider() {
                     @Override
                     public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(24));
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(16));
                     }
                 });
                 albumArtView.setClipToOutline(true);
             }
-            LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(168), dp(168));
-            artLp.topMargin = dp(18);
-            artLp.bottomMargin = dp(16);
+            LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(196));
+            artLp.bottomMargin = dp(14);
             musicCard.addView(albumArtView, artLp);
 
             trackTitleTv = new TextView(ctx);
             trackTitleTv.setTextColor(Color.WHITE);
-            trackTitleTv.setTextSize(19f);
+            trackTitleTv.setTextSize(18f);
             trackTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
-            trackTitleTv.setGravity(Gravity.CENTER);
+            trackTitleTv.setGravity(Gravity.START);
             trackTitleTv.setSingleLine(true);
             trackTitleTv.setEllipsize(TextUtils.TruncateAt.END);
             musicCard.addView(trackTitleTv, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             trackArtistTv = new TextView(ctx);
-            trackArtistTv.setTextColor(0xFFB8D0E6);
-            trackArtistTv.setTextSize(13.5f);
-            trackArtistTv.setGravity(Gravity.CENTER);
+            trackArtistTv.setTextColor(0xB3FFFFFF);
+            trackArtistTv.setTextSize(14f);
+            trackArtistTv.setGravity(Gravity.START);
             trackArtistTv.setSingleLine(true);
             trackArtistTv.setEllipsize(TextUtils.TruncateAt.END);
-            trackArtistTv.setPadding(0, dp(4), 0, dp(18));
+            trackArtistTv.setPadding(0, dp(2), 0, dp(12));
             musicCard.addView(trackArtistTv, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+            // Barra de progreso nativa limpia (4dp) + tiempos 11sp blanco 65%
+            progressBarView = new CleanTrackBar(ctx, false, null);
+            musicCard.addView(progressBarView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(12)));
+
+            LinearLayout timeRow = new LinearLayout(ctx);
+            timeRow.setOrientation(LinearLayout.HORIZONTAL);
+            timeRow.setPadding(0, dp(2), 0, dp(10));
+            musicCard.addView(timeRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            trackElapsedTv = new TextView(ctx);
+            trackElapsedTv.setTextColor(0xA6FFFFFF);
+            trackElapsedTv.setTextSize(11f);
+            trackElapsedTv.setText("0:00");
+            timeRow.addView(trackElapsedTv, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            trackRemainingTv = new TextView(ctx);
+            trackRemainingTv.setTextColor(0xA6FFFFFF);
+            trackRemainingTv.setTextSize(11f);
+            trackRemainingTv.setGravity(Gravity.END);
+            trackRemainingTv.setText("-0:00");
+            timeRow.addView(trackRemainingTv, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // Controles de reproducción limpios sin marco circular (escala resorte 0.88 -> 1.0)
             LinearLayout ctrlRow = new LinearLayout(ctx);
             ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
             ctrlRow.setGravity(Gravity.CENTER);
             musicCard.addView(ctrlRow, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            prevBtn = makeTransportButton("⏮", 52, new View.OnClickListener() {
+            prevBtn = makeTransportButton(VectorIconDrawable.ICON_PREV, new View.OnClickListener() {
                 @Override public void onClick(View v) { sendMediaCommand(0); }
             });
-            playPauseBtn = makeTransportButton("▶", 66, new View.OnClickListener() {
+            playPauseBtn = makeTransportButton(VectorIconDrawable.ICON_PLAY, new View.OnClickListener() {
                 @Override public void onClick(View v) { sendMediaCommand(1); }
             });
-            nextBtn = makeTransportButton("⏭", 52, new View.OnClickListener() {
+            nextBtn = makeTransportButton(VectorIconDrawable.ICON_NEXT, new View.OnClickListener() {
                 @Override public void onClick(View v) { sendMediaCommand(2); }
             });
 
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(dp(52), dp(52));
-            pLp.rightMargin = dp(18);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            pLp.rightMargin = dp(24);
             ctrlRow.addView(prevBtn, pLp);
 
-            LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(66), dp(66));
-            ppLp.rightMargin = dp(18);
+            LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+            ppLp.rightMargin = dp(24);
             ctrlRow.addView(playPauseBtn, ppLp);
 
-            ctrlRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(52), dp(52)));
+            ctrlRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-            // Barra volumen multimedia dentro de Música
+            // Slider de volumen integrado minimalista con iconos vectoriales blancos puros
             LinearLayout volRow = new LinearLayout(ctx);
             volRow.setOrientation(LinearLayout.HORIZONTAL);
             volRow.setGravity(Gravity.CENTER_VERTICAL);
-            volRow.setPadding(dp(12), dp(8), dp(12), dp(8));
             LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            vrLp.topMargin = dp(20);
+            vrLp.topMargin = dp(12);
             musicCard.addView(volRow, vrLp);
 
-            TextView spk = new TextView(ctx);
-            spk.setText("🔊");
-            spk.setTextSize(15f);
-            spk.setTextColor(Color.WHITE);
-            volRow.addView(spk);
+            ImageView spkMin = new ImageView(ctx);
+            spkMin.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.ICON_VOL_LOW, 0xB3FFFFFF));
+            volRow.addView(spkMin, new LinearLayout.LayoutParams(dp(18), dp(18)));
 
-            mediaVolSeek = new SeekBar(ctx);
-            mediaVolSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            mediaVolBar = new CleanTrackBar(ctx, true, new CleanTrackBar.OnFractionChangeListener() {
                 @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    if (fromUser) {
-                        try {
-                            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-                            if (am != null) {
-                                am.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
-                            }
-                        } catch (Throwable ignored) {}
-                    }
-                    int max = Math.max(1, seekBar.getMax());
-                    musicVolValTv.setText(Math.round((progress * 100f) / max) + "%");
+                public void onFractionChanged(float fraction, boolean fromUser) {
+                    if (!fromUser) return;
+                    try {
+                        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                        if (am != null) {
+                            int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                            int target = Math.max(0, Math.min(max, Math.round(fraction * max)));
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                        }
+                    } catch (Throwable ignored) {}
                 }
-                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
             });
-            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            sbLp.leftMargin = dp(8);
-            sbLp.rightMargin = dp(8);
-            volRow.addView(mediaVolSeek, sbLp);
+            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, dp(22), 1f);
+            sbLp.leftMargin = dp(10);
+            sbLp.rightMargin = dp(10);
+            volRow.addView(mediaVolBar, sbLp);
 
-            musicVolValTv = new TextView(ctx);
-            musicVolValTv.setTextColor(0xFF00E5FF);
-            musicVolValTv.setTextSize(12f);
-            musicVolValTv.setTypeface(Typeface.DEFAULT_BOLD);
-            volRow.addView(musicVolValTv);
+            ImageView spkMax = new ImageView(ctx);
+            spkMax.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.ICON_VOL_HIGH, 0xB3FFFFFF));
+            volRow.addView(spkMax, new LinearLayout.LayoutParams(dp(20), dp(20)));
 
-            musicNavHint = new TextView(ctx);
-            musicNavHint.setTextColor(0xCCFFFFFF);
-            musicNavHint.setTextSize(12f);
-            musicNavHint.setGravity(Gravity.CENTER);
-            musicNavHint.setPadding(dp(14), dp(8), dp(14), dp(8));
-            musicNavHint.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { switchToPage(2, true); }
+            // Píldora de salida de audio interna con icono vectorial limpio (sin emoji)
+            audioOutputPill = new TextView(ctx);
+            audioOutputPill.setTextColor(0xE6FFFFFF);
+            audioOutputPill.setTextSize(12f);
+            audioOutputPill.setTypeface(Typeface.DEFAULT_BOLD);
+            audioOutputPill.setGravity(Gravity.CENTER_VERTICAL);
+            audioOutputPill.setSingleLine(true);
+            audioOutputPill.setEllipsize(TextUtils.TruncateAt.END);
+            audioOutputPill.setPadding(dp(14), dp(7), dp(14), dp(7));
+            VectorIconDrawable outIcon = new VectorIconDrawable(VectorIconDrawable.ICON_AUDIO_OUTPUT, 0xE6FFFFFF);
+            outIcon.setBounds(0, 0, dp(15), dp(15));
+            audioOutputPill.setCompoundDrawables(outIcon, null, null, null);
+            audioOutputPill.setCompoundDrawablePadding(dp(7));
+            GradientDrawable outBg = new GradientDrawable();
+            outBg.setColor(0x1EFFFFFF);
+            outBg.setCornerRadius(dp(16));
+            outBg.setStroke(dp(1), 0x26FFFFFF);
+            audioOutputPill.setBackground(outBg);
+            MotionDirector.attachMicroTap(audioOutputPill, 0.94f);
+            audioOutputPill.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { openAudioOutputPicker(); }
+            });
+            LinearLayout.LayoutParams aoLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            aoLp.topMargin = dp(10);
+            musicCard.addView(audioOutputPill, aoLp);
+
+            // Cápsula flotante externa inferior (acceso rápido a app de música / dispositivos)
+            musicExternalPill = new TextView(ctx);
+            musicExternalPill.setTextColor(Color.WHITE);
+            musicExternalPill.setTextSize(12.5f);
+            musicExternalPill.setTypeface(Typeface.DEFAULT_BOLD);
+            musicExternalPill.setGravity(Gravity.CENTER);
+            musicExternalPill.setSingleLine(true);
+            musicExternalPill.setEllipsize(TextUtils.TruncateAt.END);
+            musicExternalPill.setPadding(dp(18), dp(10), dp(18), dp(10));
+            musicExternalPill.setClipToOutline(true);
+            MotionDirector.attachMicroTap(musicExternalPill, 0.94f);
+            musicExternalPill.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { openActiveMediaAppOrDevices(); }
             });
             LinearLayout.LayoutParams mnhLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mnhLp.topMargin = dp(14);
-            musicPage.addView(musicNavHint, mnhLp);
+            mnhLp.topMargin = dp(12);
+            musicPage.addView(musicExternalPill, mnhLp);
 
-            // Página 2: Modos y Conectividad iOS
+            // Página 2: Modos y Conectividad iOS (fondo 100% transparente)
             modesPage = new SwipeablePageLayout(ctx);
             modesPage.setOrientation(LinearLayout.VERTICAL);
             modesPage.setGravity(Gravity.CENTER_VERTICAL);
+            modesPage.setBackgroundColor(Color.TRANSPARENT);
             modesPage.setVisibility(View.GONE);
             modesPage.setAlpha(0f);
 
@@ -789,17 +930,17 @@ public final class IosControlCenterPager {
             grid1.setOrientation(LinearLayout.HORIZONTAL);
             modesPage.addView(grid1, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            addModeTile(grid1, "wifi", "📶", false);
-            addModeTile(grid1, "data", "⇅", true);
+            addModeTile(grid1, "wifi", VectorIconDrawable.ICON_WIFI, false);
+            addModeTile(grid1, "data", VectorIconDrawable.ICON_DATA, true);
 
             LinearLayout grid2 = new LinearLayout(ctx);
             grid2.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            g2Lp.topMargin = dp(10);
+            g2Lp.topMargin = dp(12);
             modesPage.addView(grid2, g2Lp);
-            addModeTile(grid2, "bt", "ᛒ", false);
-            addModeTile(grid2, "airplane", "✈", true);
+            addModeTile(grid2, "bt", VectorIconDrawable.ICON_BLUETOOTH, false);
+            addModeTile(grid2, "airplane", VectorIconDrawable.ICON_AIRPLANE, true);
 
             focusTitleTv = new TextView(ctx);
             focusTitleTv.setTextColor(0xFFD4AF37);
@@ -812,17 +953,17 @@ public final class IosControlCenterPager {
             grid3.setOrientation(LinearLayout.HORIZONTAL);
             modesPage.addView(grid3, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            addModeTile(grid3, "dnd", "🌙", false);
-            addModeTile(grid3, "ringer", "🔔", true);
+            addModeTile(grid3, "dnd", VectorIconDrawable.ICON_DND, false);
+            addModeTile(grid3, "ringer", VectorIconDrawable.ICON_RINGER, true);
 
             LinearLayout grid4 = new LinearLayout(ctx);
             grid4.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams g4Lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            g4Lp.topMargin = dp(10);
+            g4Lp.topMargin = dp(12);
             modesPage.addView(grid4, g4Lp);
-            addModeTile(grid4, "torch", "🔦", false);
-            addModeTile(grid4, "hotspot", "📡", true);
+            addModeTile(grid4, "torch", VectorIconDrawable.ICON_TORCH, false);
+            addModeTile(grid4, "hotspot", VectorIconDrawable.ICON_HOTSPOT, true);
 
             modesNavHint = new TextView(ctx);
             modesNavHint.setTextColor(0xCCFFFFFF);
@@ -838,17 +979,14 @@ public final class IosControlCenterPager {
             mdnhLp.topMargin = dp(16);
             modesPage.addView(modesNavHint, mdnhLp);
 
-            // Barra lateral flotante estilo iOS (3 páginas)
+            // Indicador lateral derecho minimalista (sin caja/borde oscuro, solo iconos flotantes)
             pageRail = new LinearLayout(ctx);
             pageRail.setOrientation(LinearLayout.VERTICAL);
             pageRail.setGravity(Gravity.CENTER);
+            pageRail.setBackgroundColor(Color.TRANSPARENT);
             pageRail.setPadding(dp(2), dp(8), dp(2), dp(8));
             pageRail.setClickable(true);
-            pageRail.setClipToOutline(true);
-            if (Build.VERSION.SDK_INT >= 21) {
-                pageRail.setElevation(dp(10));
-            }
-            FrameLayout.LayoutParams prLp = new FrameLayout.LayoutParams(dp(28), dp(122));
+            FrameLayout.LayoutParams prLp = new FrameLayout.LayoutParams(dp(26), dp(116));
             prLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
             prLp.rightMargin = dp(4);
             qcPanel.addView(pageRail, prLp);
@@ -869,17 +1007,35 @@ public final class IosControlCenterPager {
             }
         }
 
-        private TextView makeTransportButton(String symbol, int sizeDp, View.OnClickListener listener) {
-            TextView b = new TextView(ctx);
-            b.setText(symbol);
-            b.setTextColor(Color.WHITE);
-            b.setTextSize(sizeDp > 56 ? 24f : 19f);
-            b.setTypeface(Typeface.DEFAULT_BOLD);
-            b.setGravity(Gravity.CENTER);
-            b.setClipToOutline(true);
-            attachTactilePress(b);
+        private ImageView makeTransportButton(int iconType, View.OnClickListener listener) {
+            ImageView b = new ImageView(ctx);
+            b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            b.setPadding(dp(6), dp(6), dp(6), dp(6));
+            b.setImageDrawable(new VectorIconDrawable(iconType, Color.WHITE));
+            b.setBackground(null);
+            MotionDirector.attachMicroTap(b, 0.88f);
             b.setOnClickListener(listener);
             return b;
+        }
+
+        private void attachElasticSpringPress(final View v, final float pressedScale) {
+            final Interpolator springUp = new OvershootInterpolator(1.8f);
+            v.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View view, MotionEvent ev) {
+                    int a = ev.getActionMasked();
+                    if (a == MotionEvent.ACTION_DOWN) {
+                        view.animate().cancel();
+                        view.animate().scaleX(pressedScale).scaleY(pressedScale).setDuration(85L)
+                                .setInterpolator(IOS_EASE).start();
+                    } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                        view.animate().cancel();
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(230L)
+                                .setInterpolator(springUp).start();
+                    }
+                    return false;
+                }
+            });
         }
 
         private void attachTactilePress(final View v) {
@@ -899,13 +1055,13 @@ public final class IosControlCenterPager {
             });
         }
 
-        private void addModeTile(LinearLayout row, final String key, String icon, boolean rightSpacing) {
+        private void addModeTile(LinearLayout row, final String key, int vectorIconType, boolean rightSpacing) {
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(14), dp(14), dp(14), dp(14));
+            card.setPadding(dp(15), dp(15), dp(15), dp(15));
             card.setClipToOutline(true);
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (rightSpacing) cLp.leftMargin = dp(10);
+            if (rightSpacing) cLp.leftMargin = dp(12);
             row.addView(card, cLp);
 
             LinearLayout top = new LinearLayout(ctx);
@@ -913,12 +1069,12 @@ public final class IosControlCenterPager {
             top.setGravity(Gravity.CENTER_VERTICAL);
             card.addView(top);
 
-            TextView badge = new TextView(ctx);
-            badge.setText(icon);
-            badge.setTextSize(16f);
-            badge.setTextColor(Color.WHITE);
-            badge.setGravity(Gravity.CENTER);
-            top.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            ImageView badge = new ImageView(ctx);
+            badge.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            int pad = dp(9);
+            badge.setPadding(pad, pad, pad, pad);
+            badge.setImageDrawable(new VectorIconDrawable(vectorIconType, Color.WHITE));
+            top.addView(badge, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
             TextView statePill = new TextView(ctx);
             statePill.setTextSize(11f);
@@ -979,15 +1135,18 @@ public final class IosControlCenterPager {
             }
 
             pageRail.setVisibility(View.VISIBLE);
-            pageRail.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, dp(14), true));
-            musicCard.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, dp(30), true));
-            prevBtn.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, -1f, true));
-            playPauseBtn.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, -1f, true));
-            nextBtn.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, -1f, true));
+            pageRail.setBackground(null);
+            LiquidGlassRenderer.Config mediaRimCfg = buildMediaHighlightConfig(newCfg);
+            Drawable musicGlass = new LiquidGlassRenderer.LiquidGlassOverlayDrawable(mediaRimCfg, dp(32), true);
+            Drawable musicBg = CcBackdropProvider.buildGlassSurfaceDrawable(ctx, mediaRimCfg, dp(32));
+            musicCard.setBackground((musicBg != null)
+                    ? new android.graphics.drawable.LayerDrawable(new Drawable[]{musicBg, musicGlass})
+                    : musicGlass);
+            prevBtn.setBackground(null);
+            playPauseBtn.setBackground(null);
+            nextBtn.setBackground(null);
 
-            musicHeaderLabel.setText(t("♫ REPRODUCCIÓN EN CURSO", "♫ NOW PLAYING"));
-            musicNavHint.setText(t("↑ Desliza para Controles   •   ↓ Modos", "↑ Swipe for Controls   •   ↓ Modes"));
-            musicNavHint.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, dp(16), true));
+            musicExternalPill.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(mediaRimCfg, dp(20), true));
 
             connTitleTv.setText(t("CONECTIVIDAD", "CONNECTIVITY"));
             focusTitleTv.setText(t("MODOS DE ENFOQUE Y RÁPIDOS", "FOCUS & QUICK MODES"));
@@ -995,7 +1154,11 @@ public final class IosControlCenterPager {
             modesNavHint.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, dp(16), true));
 
             for (ModeTileHolder h : modeTiles) {
-                h.card.setBackground(new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, dp(22), true));
+                Drawable tileBg = CcBackdropProvider.buildGlassSurfaceDrawable(ctx, newCfg, dp(26));
+                Drawable tileGlass = new LiquidGlassRenderer.LiquidGlassOverlayDrawable(newCfg, dp(26), true);
+                h.card.setBackground((tileBg != null)
+                        ? new android.graphics.drawable.LayerDrawable(new Drawable[]{tileBg, tileGlass})
+                        : tileGlass);
             }
             refreshRailHighlight();
             refreshCurrentPage();
@@ -1146,18 +1309,10 @@ public final class IosControlCenterPager {
                 TextView tv = railIcons[i];
                 if (tv == null) continue;
                 boolean sel = (i == currentPage);
-                tv.setTextColor(sel ? 0xFF00E5FF : 0x77FFFFFF);
-                tv.animate().scaleX(sel ? 1.08f : 0.92f).scaleY(sel ? 1.08f : 0.92f)
+                tv.setTextColor(sel ? Color.WHITE : 0x66FFFFFF);
+                tv.setBackground(null);
+                tv.animate().scaleX(sel ? 1.1f : 0.9f).scaleY(sel ? 1.1f : 0.9f)
                         .setDuration(180L).setInterpolator(IOS_EASE).start();
-                if (sel) {
-                    GradientDrawable gd = new GradientDrawable();
-                    gd.setColor(0x3000E5FF);
-                    gd.setCornerRadius(dp(12));
-                    gd.setStroke(dp(1), 0xAA00E5FF);
-                    tv.setBackground(gd);
-                } else {
-                    tv.setBackground(null);
-                }
             }
         }
 
@@ -1166,25 +1321,69 @@ public final class IosControlCenterPager {
             if (currentPage == 2) refreshModesState();
         }
 
+        private static LiquidGlassRenderer.Config buildMediaHighlightConfig(LiquidGlassRenderer.Config base) {
+            if (base == null) return null;
+            return new LiquidGlassRenderer.Config(
+                    base.style,
+                    base.blurRadius,
+                    base.refractionPct,
+                    Math.max(base.reflectionPct, 118),
+                    Math.max(base.rimPct, 130),
+                    Math.min(base.shadowPct, 45),
+                    base.density,
+                    base.renderRoutePref);
+        }
+
         void onDispatchTouch(MotionEvent ev) {
-            if (!active) return;
+            if (!active || IosExpandedControlOverlay.isShowing()) {
+                trackingSwipe = false;
+                return;
+            }
             int action = ev.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 downX = ev.getRawX();
                 downY = ev.getRawY();
+                int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
                 startedInSeek = isPointInsideSlider(qcPanel, downX, downY)
-                        || (downY > qcPanel.getHeight() - dp(44));
+                        || (downY > screenH - dp(64));
                 trackingSwipe = !startedInSeek;
+            } else if (action == MotionEvent.ACTION_MOVE && trackingSwipe && currentPage == 0) {
+                // Dispara Música DURANTE ACTION_MOVE antes de que QCPanelView cierre el panel y mande ACTION_CANCEL.
+                float dx = ev.getRawX() - downX;
+                float dy = ev.getRawY() - downY;
+                boolean nearBottom = !contentScroller.canScrollVertically(1);
+                if (!nearBottom && contentScroller.getChildCount() > 0) {
+                    int childH = contentScroller.getChildAt(0).getHeight();
+                    int maxScroll = Math.max(0, childH - contentScroller.getHeight());
+                    nearBottom = contentScroller.getScrollY() >= (maxScroll - dp(48));
+                }
+                if (nearBottom && dy < -dp(36) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                    trackingSwipe = false;
+                    ViewParent p = contentScroller.getParent();
+                    while (p != null) {
+                        try { p.requestDisallowInterceptTouchEvent(true); } catch (Throwable ignored) {}
+                        if (p == qcPanel.getParent()) break;
+                        p = p.getParent();
+                    }
+                    switchToPage(1, true);
+                }
             } else if (action == MotionEvent.ACTION_UP && trackingSwipe) {
                 trackingSwipe = false;
                 float dx = ev.getRawX() - downX;
                 float dy = ev.getRawY() - downY;
-                float minDist = dp(68);
-                if (Math.abs(dy) < minDist || Math.abs(dy) < Math.abs(dx) * 1.4f) {
+                float minDist = dp(46);
+                if (Math.abs(dy) < minDist || Math.abs(dy) < Math.abs(dx) * 1.2f) {
                     return;
                 }
                 if (currentPage == 0) {
-                    if (dy < -minDist && !contentScroller.canScrollVertically(1)) {
+                    boolean nearBottom = !contentScroller.canScrollVertically(1);
+                    if (!nearBottom && contentScroller.getChildCount() > 0) {
+                        int childH = contentScroller.getChildAt(0).getHeight();
+                        int maxScroll = Math.max(0, childH - contentScroller.getHeight());
+                        nearBottom = contentScroller.getScrollY() >= (maxScroll - dp(48));
+                    }
+                    // Paginador continuo estilo iOS: cerca del final o gesto firme hacia arriba abre Música.
+                    if (dy < -minDist && (nearBottom || dy < -dp(120))) {
                         switchToPage(1, true);
                     }
                 } else if (currentPage == 1) {
@@ -1235,35 +1434,39 @@ public final class IosControlCenterPager {
 
         void refreshMusicState() {
             String title = t("Sin reproducción activa", "Not Playing");
-            String artist = t("Toca ▶ para reanudar tu música", "Tap ▶ to resume playback");
-            String source = "Media";
+            String artist = t("Toca ▶ para reanudar", "Tap ▶ to resume");
+            String appLabel = t("Dispositivos de audio", "Audio Devices");
             boolean playing = false;
             Bitmap art = null;
+            long durationMs = 0L;
+            long posMs = 0L;
+            activeMediaPkg = null;
 
             MediaController mc = findActiveMediaController();
             if (mc != null) {
                 try {
                     if (mc.getPackageName() != null) {
-                        String pkg = mc.getPackageName();
-                        int lastDot = pkg.lastIndexOf('.');
-                        source = (lastDot >= 0 && lastDot + 1 < pkg.length())
-                                ? pkg.substring(lastDot + 1).toUpperCase() : pkg;
+                        activeMediaPkg = mc.getPackageName();
+                        appLabel = resolveAppDisplayName(activeMediaPkg);
                     }
                     PlaybackState ps = mc.getPlaybackState();
-                    playing = (ps != null && ps.getState() == PlaybackState.STATE_PLAYING);
+                    if (ps != null) {
+                        playing = (ps.getState() == PlaybackState.STATE_PLAYING);
+                        posMs = Math.max(0L, ps.getPosition());
+                    }
                     MediaMetadata md = mc.getMetadata();
                     if (md != null) {
                         CharSequence tt = md.getText(MediaMetadata.METADATA_KEY_TITLE);
                         CharSequence aa = md.getText(MediaMetadata.METADATA_KEY_ARTIST);
                         if (tt != null && tt.length() > 0) title = tt.toString();
                         if (aa != null && aa.length() > 0) artist = aa.toString();
+                        durationMs = Math.max(0L, md.getLong(MediaMetadata.METADATA_KEY_DURATION));
                         art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
                         if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
                         if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
                     }
                 } catch (Throwable ignored) {}
             } else {
-                // Fallback seguro leyendo QuickCenterMediaView dentro del panel
                 QuickMediaMirror mirror = readQuickMediaMirror(qcPanel);
                 if (mirror != null) {
                     if (mirror.title != null) title = mirror.title;
@@ -1275,38 +1478,111 @@ public final class IosControlCenterPager {
 
             trackTitleTv.setText(title);
             trackArtistTv.setText(artist);
-            musicSourceBadge.setText(source);
-            playPauseBtn.setText(playing ? "⏸" : "▶");
+            playPauseBtn.setImageDrawable(new VectorIconDrawable(
+                    playing ? VectorIconDrawable.ICON_PAUSE : VectorIconDrawable.ICON_PLAY, Color.WHITE));
+            ApiCompat.setViewRenderEffect(albumArtView, null);
             if (art != null && !art.isRecycled()) {
                 albumArtView.setImageBitmap(art);
             } else {
                 albumArtView.setImageDrawable(buildDefaultAlbumDrawable());
             }
 
+            float progressFrac = (durationMs > 0L)
+                    ? Math.max(0f, Math.min(1f, posMs / (float) durationMs))
+                    : 0f;
+            progressBarView.setFraction(progressFrac);
+            trackElapsedTv.setText(formatDurationMs(posMs));
+            trackRemainingTv.setText(durationMs > 0L
+                    ? ("-" + formatDurationMs(Math.max(0L, durationMs - posMs)))
+                    : "-0:00");
+
             try {
                 AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
                 if (am != null) {
                     int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
                     int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-                    mediaVolSeek.setMax(Math.max(1, max));
-                    mediaVolSeek.setProgress(cur);
-                    musicVolValTv.setText(Math.round((cur * 100f) / Math.max(1, max)) + "%");
+                    mediaVolBar.setFraction(cur / (float) Math.max(1, max));
                 }
             } catch (Throwable ignored) {}
+
+            audioOutputPill.setText(resolveActiveAudioOutputName());
+            musicExternalPill.setText(appLabel + "  ›");
+        }
+
+        private String resolveAppDisplayName(String pkg) {
+            try {
+                CharSequence lbl = ctx.getPackageManager().getApplicationLabel(
+                        ctx.getPackageManager().getApplicationInfo(pkg, 0));
+                if (lbl != null && lbl.length() > 0) return lbl.toString();
+            } catch (Throwable ignored) {}
+            int lastDot = pkg.lastIndexOf('.');
+            return (lastDot >= 0 && lastDot + 1 < pkg.length()) ? pkg.substring(lastDot + 1) : pkg;
+        }
+
+        private String resolveActiveAudioOutputName() {
+            String fallback = t("Este teléfono", "This Phone");
+            try {
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am == null || Build.VERSION.SDK_INT < 23) return fallback;
+                AudioDeviceInfo[] devs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                if (devs == null) return fallback;
+                for (AudioDeviceInfo d : devs) {
+                    int type = d.getType();
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                            || type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                            || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                            || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                            || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                        CharSequence pname = d.getProductName();
+                        if (pname != null && pname.length() > 0) return pname.toString();
+                        return t("Auriculares / BT", "Headphones / BT");
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return fallback;
+        }
+
+        private void openAudioOutputPicker() {
+            try {
+                Intent i = new Intent("com.android.settings.panel.action.VOLUME");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+                return;
+            } catch (Throwable ignored) {}
+            openSettingsPanel(Settings.ACTION_BLUETOOTH_SETTINGS);
+        }
+
+        private void openActiveMediaAppOrDevices() {
+            if (activeMediaPkg != null) {
+                try {
+                    Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(activeMediaPkg);
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(launch);
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            openAudioOutputPicker();
+        }
+
+        private String formatDurationMs(long ms) {
+            long totalSec = Math.max(0L, ms / 1000L);
+            long min = totalSec / 60L;
+            long sec = totalSec % 60L;
+            return min + ":" + (sec < 10 ? "0" : "") + sec;
         }
 
         private Drawable buildDefaultAlbumDrawable() {
             Bitmap bmp = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(bmp);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setShader(new LinearGradient(0f, 0f, 240f, 240f,
-                    new int[]{0xFF0E2338, 0xFF005C7A, 0xFF1A1432},
-                    new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+            p.setColor(0x24FFFFFF);
             c.drawRect(0f, 0f, 240f, 240f, p);
-            p.setShader(null);
-            p.setColor(0xDDFFFFFF);
+            p.setColor(0x88FFFFFF);
             p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(86f);
+            p.setTextSize(84f);
             p.setTypeface(Typeface.DEFAULT_BOLD);
             c.drawText("♫", 120f, 148f, p);
             return new BitmapDrawable(ctx.getResources(), bmp);
@@ -1397,12 +1673,21 @@ public final class IosControlCenterPager {
             h.titleTv.setText(title);
             h.subTv.setText(sub);
             h.statePill.setText(activeState ? "ON" : "OFF");
-            h.statePill.setTextColor(activeState ? 0xFF00E5FF : 0x77FFFFFF);
+
+            // Acento óptico ElKing Liquid Glass: Cian (conectividad), Dorado (enfoque/linterna), Ámbar (avión).
+            boolean isFocusGold = "dnd".equals(h.key) || "ringer".equals(h.key) || "torch".equals(h.key);
+            boolean isAirplane = "airplane".equals(h.key);
+            int accentFill = isAirplane ? 0xCCF59E0B : (isFocusGold ? 0xCCD4AF37 : 0xCC00B8D4);
+            int accentStroke = isAirplane ? 0xFFFDE68A : (isFocusGold ? 0xFFF5C767 : 0xFF00E5FF);
+            int pillColor = isAirplane ? 0xFFFDE68A : (isFocusGold ? 0xFFF5C767 : 0xFF00E5FF);
+
+            h.statePill.setTextColor(activeState ? pillColor : 0x70FFFFFF);
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setShape(GradientDrawable.OVAL);
-            badgeBg.setColor(activeState ? 0xFFE91E63 : 0x26FFFFFF);
-            badgeBg.setStroke(dp(1), activeState ? 0xFFFF80AB : 0x44FFFFFF);
+            badgeBg.setColor(activeState ? accentFill : 0x22FFFFFF);
+            badgeBg.setStroke(dp(1), activeState ? accentStroke : 0x40FFFFFF);
             h.badge.setBackground(badgeBg);
+            h.badge.setAlpha(activeState ? 1.0f : 0.85f);
         }
 
         private void handleModeClick(String key) {
@@ -1540,7 +1825,9 @@ public final class IosControlCenterPager {
         private boolean isTorchEnabled() {
             Object fc = flashlightCtrlRef.get();
             if (fc != null) {
-                Object res = callNoArg(fc, "isEnabled");
+                Object res = callNoArg(fc, "getIsBackTorchON");
+                if (res instanceof Boolean) return (Boolean) res;
+                res = callNoArg(fc, "isEnabled");
                 if (res instanceof Boolean) return (Boolean) res;
             }
             if (torchCallbackRegistered) return realTorchOn;
@@ -1551,9 +1838,19 @@ public final class IosControlCenterPager {
         private void toggleTorch() {
             boolean target = !isTorchEnabled();
             Object fc = flashlightCtrlRef.get();
-            if (fc != null && callBoolArg(fc, "setFlashlight", target)) {
-                realTorchOn = target;
-                return;
+            if (fc != null) {
+                if (callBoolArg(fc, "setFlashlight", target)) {
+                    realTorchOn = target;
+                    return;
+                }
+                // XOS/HiOS 15 TrFlashlightControllerImpl expone setFlashlight(String cameraId, boolean on)
+                try {
+                    String camId = (rearFlashCamId != null) ? rearFlashCamId : "0";
+                    fc.getClass().getMethod("setFlashlight", String.class, boolean.class)
+                            .invoke(fc, camId, target);
+                    realTorchOn = target;
+                    return;
+                } catch (Throwable ignored) {}
             }
             if (invokeQsTileClick("flashlight", "torch")) {
                 realTorchOn = target;
@@ -1682,12 +1979,12 @@ public final class IosControlCenterPager {
     private static final class ModeTileHolder {
         final String key;
         final LinearLayout card;
-        final TextView badge;
+        final ImageView badge;
         final TextView statePill;
         final TextView titleTv;
         final TextView subTv;
 
-        ModeTileHolder(String key, LinearLayout card, TextView badge,
+        ModeTileHolder(String key, LinearLayout card, ImageView badge,
                        TextView statePill, TextView titleTv, TextView subTv) {
             this.key = key;
             this.card = card;
@@ -1711,6 +2008,9 @@ public final class IosControlCenterPager {
         QuickMediaMirror res = new QuickMediaMirror();
         try {
             Object titleView = readField(mv, "mSongName");
+            if (!(titleView instanceof TextView)) {
+                titleView = readField(mv, "mSongTitle");
+            }
             if (titleView instanceof TextView) {
                 CharSequence cs = ((TextView) titleView).getText();
                 if (cs != null && cs.length() > 0) res.title = cs.toString();
@@ -1719,6 +2019,10 @@ public final class IosControlCenterPager {
             if (authorView instanceof TextView) {
                 CharSequence cs = ((TextView) authorView).getText();
                 if (cs != null && cs.length() > 0) res.artist = cs.toString();
+            }
+            Object playView = callNoArg(mv, "getPlayView");
+            if (playView instanceof android.widget.Checkable) {
+                res.playing = ((android.widget.Checkable) playView).isChecked();
             }
             Object cover = readField(mv, "mMediaCover");
             if (cover instanceof ImageView) {
@@ -1851,5 +2155,76 @@ public final class IosControlCenterPager {
             }
         }
         return null;
+    }
+
+    /** Pista minimalista blanca translúcida (sin estilo Material rosa) para progreso y volumen. */
+    private static final class CleanTrackBar extends View {
+        interface OnFractionChangeListener {
+            void onFractionChanged(float fraction, boolean fromUser);
+        }
+
+        private final boolean interactive;
+        private final OnFractionChangeListener listener;
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF trackRect = new android.graphics.RectF();
+        private final android.graphics.RectF fillRect = new android.graphics.RectF();
+        private final float density;
+        private float fraction = 0f;
+
+        CleanTrackBar(Context ctx, boolean interactive, OnFractionChangeListener listener) {
+            super(ctx);
+            this.interactive = interactive;
+            this.listener = listener;
+            this.density = Math.max(2f, ctx.getResources().getDisplayMetrics().density);
+            trackPaint.setColor(0x40FFFFFF);
+            fillPaint.setColor(0xF2FFFFFF);
+        }
+
+        void setFraction(float f) {
+            float clamped = Math.max(0f, Math.min(1f, f));
+            if (Math.abs(this.fraction - clamped) >= 0.005f) {
+                this.fraction = clamped;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 4f || h <= 2f) return;
+            float barH = 4f * density;
+            float top = (h - barH) * 0.5f;
+            float r = barH * 0.5f;
+            trackRect.set(0f, top, w, top + barH);
+            canvas.drawRoundRect(trackRect, r, r, trackPaint);
+            float fillW = Math.max(0f, w * fraction);
+            if (fillW > 1f) {
+                fillRect.set(0f, top, Math.max(barH, fillW), top + barH);
+                canvas.drawRoundRect(fillRect, r, r, fillPaint);
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (!interactive) return false;
+            int a = event.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP) {
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                float w = Math.max(1f, getWidth());
+                float f = Math.max(0f, Math.min(1f, event.getX() / w));
+                this.fraction = f;
+                invalidate();
+                if (listener != null) {
+                    listener.onFractionChanged(f, true);
+                }
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
     }
 }

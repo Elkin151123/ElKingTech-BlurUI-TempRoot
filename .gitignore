@@ -4,5 +4,14 @@
 *.keystore
 *.idsig
 build/
+_compat_audit/
 .DS_Store
 Thumbs.db
+
+# --- ElKing Liquid Glass Master Key (privado, solo en la PC del autor) ---
+app/src/**/glass/
+app/src/**/compat/
+app/src/**/motion/
+app/src/**/ui/
+app/src/**/LiquidGlassPreviewView.java
+app/src/**/WaPreviewView.java
