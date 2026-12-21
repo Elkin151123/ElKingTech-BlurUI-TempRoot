@@ -1590,6 +1590,19 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             Class<?> qcCls = XposedHelpers.findClassIfExists(
                     "com.transsion.systemui.controlcenter.QCPanelView", cl);
             if (qcCls != null) {
+                XposedBridge.hookAllMethods(qcCls, "dispatchTouchEvent", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            if (!enabled || !iosMultiPageCc || IosExpandedControlOverlay.isShowing()) return;
+                            if (param.thisObject instanceof View && param.args != null
+                                    && param.args.length > 0 && param.args[0] instanceof MotionEvent) {
+                                IosControlCenterPager.handleDispatchTouch(
+                                        (View) param.thisObject, (MotionEvent) param.args[0]);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                });
                 XposedBridge.hookAllMethods(qcCls, "onInterceptTouchEvent", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {

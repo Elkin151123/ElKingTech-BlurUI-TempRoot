@@ -368,8 +368,9 @@ public final class IosControlCenterPager {
     public static void handleDispatchTouch(View qcPanel, MotionEvent ev) {
         if (qcPanel == null || ev == null) return;
         Object tag = qcPanel.getTag(TAG_PAGER_STATE);
-        if (tag instanceof PagerState) {
-            ((PagerState) tag).onDispatchTouch(ev);
+        PagerState st = (tag instanceof PagerState) ? (PagerState) tag : activePagerRef.get();
+        if (st != null && st.qcPanel != null && st.qcPanel.isShown()) {
+            st.onDispatchTouch(ev);
         }
     }
 

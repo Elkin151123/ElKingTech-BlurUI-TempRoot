@@ -69,14 +69,14 @@ Toolchain **Java 11 puro** compilado con `build_apk.ps1` (`javac --release 11`, 
 ---
 
 ## 6. Última compilación confirmada y puntos a revisar en Android 13 a 15
-* **APK confirmado:** `ElKingBlurUI_v2.2.0-beta.10.apk` (`193,305` bytes, `2026-12-20 10:50:29`; `ElKingBlurUI_v2.2.0-beta.9.apk` conservado intacto en `185,113` bytes).
-* **Estado:** `Validado en Android 16` (interfaz, 8 idiomas, Música/Modos con `CcBackdropProvider` + bisel único + iconos vectoriales, y overlays long-press Brillo/Volumen; último ajuste `ACTION_MOVE` de paginador continuo **compilado e instalado, pendiente de verificación en vivo**; `API 33 a 35 sin prueba física`; `android:supportsRtl="false"` temporal hasta auditar vistas `Canvas` en RTL).
+* **APK confirmado:** `ElKingBlurUI_v2.2.0-beta.10.apk` (`193,305` bytes, `2026-12-20 21:17:13`; `ElKingBlurUI_v2.2.0-beta.9.apk` conservado intacto en `185,113` bytes).
+* **Estado:** `Validado en Android 16` en **2 equipos** (`Infinix X6855` y `TECNO LI7` con ROM custom `X6886-16.3.0.140SP15`, ambos `API 36` y `mBlurEnabled=false`); último hook `QCPanelView.dispatchTouchEvent` para swipe continuo **instalado en `TECNO-LI7`, pendiente de reinicio de `SystemUI` y prueba en vivo**; `API 33 a 35 sin prueba física`; `android:supportsRtl="false"` temporal hasta auditar vistas `Canvas` en RTL.
 * **Verificaciones:** `BUILD_EXIT=0`, `apksigner verify` OK, `audit_android_compat.py` (35 archivos) → `WARNINGS: 0 | INFOS: 0`, paridad i18n `8/8` tablas (`95/95` claves, cero vacías/nulas), `0` claves `BlurPrefs` faltantes en `MainActivity.java`. Respaldos en `C:\Users\elkin\Documents\backups\BlurUI_pre_i18n\` y `C:\Users\elkin\Documents\backups\BlurUI_pre_cc_redesign\`.
 * **Verificaciones ADB (Infinix X6855 / Android 16 / API 36, `2026-12-20`):**
   * `0` crashes / `VerifyError` / errores SkSL.
   * Idiomas `hi`, `ru`, `zh-CN`, `ar` validados en `Studio` y `System` sin recortes y con BiDi correcto; diálogo de idioma al `88%` del ancho y centrado.
   * Centro de Control: nuevo `CcBackdropProvider.java` (wallpaper en caché sin modificar props del sistema), hook `ControlCenterController.setExpandedHeightInternal`, bisel único Liquid Glass v3.3.0, **cero emojis** en `Modos` y en los overlays `Brillo`/`Volumen` (`VectorIconDrawable`), altavoz siempre derecho, y fix `ViewGroup.dispatchTouchEvent` que habilitó el long-press (`380 ms`) real en XOS 16.
-  * **Hallazgo clave de hardware/ROM:** `dumpsys window` → `mBlurEnabled=false`, `ro.surface_flinger.supports_background_blur` vacío y `window_blur_kawase2: false`. Se mantiene sin tocar props del sistema por Temp-Root.
+  * **Segundo equipo (`TECNO LI7` / ROM custom `X6886-16.3.0.140SP15`, `2026-12-20`):** actualizado de `beta.5` → `beta.10`, `0` crashes de `ElKingBlurUI`, 4 pestañas + diálogo de idioma + Música/Modos/Brillo/Volumen validados en vivo; corregida flecha `→`/`←` por `›`/`‹` en `UiStrings.java` por fuente custom (`ESCRÍBENOS ́n` → `ESCRÍBENOS ›`). Añadido hook `QCPanelView.dispatchTouchEvent` para swipe continuo hacia Música sin cerrar el panel.
 * **Puntos a revisar específicamente en Android 13–15 (API 33–35):**
   * Compilación SkSL de `REFRACTION_LITE_API33_AGSL` y `SURFACE_LITE_API33_AGSL` en GPUs Mali/Adreno (revisar `ElKingDiagLogger` `SHADER[*]` en logs).
   * Resolución de `TrBrightnessSliderView` / `BrightnessSliderView` / `QSTileViewImpl` en HiOS 14 y XOS 13–14 donde no existe `LiquidGlassShadow`.
