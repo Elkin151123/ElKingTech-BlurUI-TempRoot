@@ -32,6 +32,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -46,6 +47,8 @@ import com.elkingtech.blurui.glass.LiquidGlassRenderer;
 import com.elkingtech.blurui.glass.ThermalGlassGovernor;
 import com.elkingtech.blurui.i18n.UiStrings;
 import com.elkingtech.blurui.motion.MotionDirector;
+import com.elkingtech.blurui.statusbar.StatusBarIconDrawables;
+import com.elkingtech.blurui.ui.ClearPanelPreviewView;
 import com.elkingtech.blurui.ui.LiquidGlassDockView;
 import com.elkingtech.blurui.ui.LiquidGlassSegmentedView;
 import com.elkingtech.blurui.ui.LiquidGlassSliderView;
@@ -53,7 +56,7 @@ import com.elkingtech.blurui.ui.LiquidGlassSwitchView;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    private static final String APP_VERSION = "2.2.0-beta.10";
+    private static final String APP_VERSION = "2.2.0-beta.24";
     private static final String TELEGRAM_CHANNEL_URL = "https://t.me/ElKingTechSolutions";
     private static final String PAYPAL_DONATE_URL = "https://paypal.me/elkin1511";
     private static final String DIRECT_CONTACT_URL = "https://t.me/ELKING1511";
@@ -108,6 +111,7 @@ public class MainActivity extends Activity {
     private TextView thermalDescTv;
     private TextView headerSubtitleTv;
     private LiquidGlassPreviewView previewView;
+    private ClearPanelPreviewView clearPanelPreviewView;
     private GravitySpecularController gravityController;
     private ThermalGlassGovernor thermalGovernor;
     private LiquidGlassSegmentedView styleSegmented;
@@ -299,6 +303,9 @@ public class MainActivity extends Activity {
         if (previewView != null) {
             int routePref = prefs.getInt(BlurPrefs.KEY_RENDER_ROUTE, BlurPrefs.ROUTE_AUTO);
             previewView.updateConfig(readCurrentConfig(), langCode, routePref);
+        }
+        if (clearPanelPreviewView != null) {
+            clearPanelPreviewView.setGlassConfig(readCurrentConfig());
         }
         if (dockBackdropHost != null) {
             dockBackdropHost.invalidateBackdrop();
@@ -736,16 +743,818 @@ public class MainActivity extends Activity {
 
         addToggleRow(sysCard, BlurPrefs.KEY_VOLUME_GLASS, true,
                 tr(UiStrings.K_VOLUME_T), tr(UiStrings.K_VOLUME_S), false);
-        addToggleRow(sysCard, BlurPrefs.KEY_NOTIF_GLASS, true,
-                tr(UiStrings.K_NOTIF_T), tr(UiStrings.K_NOTIF_S), true);
-        addToggleRow(sysCard, BlurPrefs.KEY_CLEAR_PANEL_BG, false,
-                tr(UiStrings.K_CLEAR_BG_T), tr(UiStrings.K_CLEAR_BG_S), true);
+        // Contenedor colapsable con deslizante de opacidad y reinicio para tarjetas de notificaciones
+        final LinearLayout notifControlsBox = new LinearLayout(this);
+        notifControlsBox.setOrientation(LinearLayout.VERTICAL);
+        notifControlsBox.setPadding(dp(4), dp(4), dp(4), dp(6));
+        final boolean notifGlassInit = prefs.getBoolean(BlurPrefs.KEY_NOTIF_GLASS, true);
+        notifControlsBox.setVisibility(notifGlassInit ? View.VISIBLE : View.GONE);
+        notifControlsBox.setAlpha(notifGlassInit ? 1f : 0f);
+
+        final LiquidGlassSwitchView notifGlassSw = addToggleRowWithCallback(
+                sysCard, BlurPrefs.KEY_NOTIF_GLASS, true,
+                tr(UiStrings.K_NOTIF_T), tr(UiStrings.K_NOTIF_S), true, new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean on = prefs.getBoolean(BlurPrefs.KEY_NOTIF_GLASS, true);
+                        MotionDirector.BudgetTier budget = MotionDirector.resolveBudget(MainActivity.this);
+                        notifControlsBox.animate().cancel();
+                        if (budget == MotionDirector.BudgetTier.REDUCED_MOTION) {
+                            notifControlsBox.setAlpha(on ? 1f : 0f);
+                            notifControlsBox.setVisibility(on ? View.VISIBLE : View.GONE);
+                            return;
+                        }
+                        if (on) {
+                            notifControlsBox.setAlpha(0f);
+                            notifControlsBox.setVisibility(View.VISIBLE);
+                            notifControlsBox.animate()
+                                    .alpha(1f)
+                                    .setDuration(MotionDirector.DUR_EXPAND_MEDIUM)
+                                    .start();
+                        } else {
+                            notifControlsBox.animate()
+                                    .alpha(0f)
+                                    .setDuration(MotionDirector.DUR_COLLAPSE_MEDIUM)
+                                    .withEndAction(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (!prefs.getBoolean(BlurPrefs.KEY_NOTIF_GLASS, true)) {
+                                                notifControlsBox.setVisibility(View.GONE);
+                                            }
+                                        }
+                                    }).start();
+                        }
+                    }
+                });
+        if (notifGlassSw == null) { /* keep ref used */ }
+
+        final LiquidGlassSliderView notifOpacitySl = addIntSliderWithCallback(
+                notifControlsBox, BlurPrefs.KEY_NOTIF_OPACITY_PCT, BlurPrefs.DEF_NOTIF_OPACITY_PCT,
+                0, 100, tr(UiStrings.K_NOTIF_OPACITY_SLIDER), "%", null);
+
+        TextView resetNotifBtn = new TextView(this);
+        resetNotifBtn.setText(tr(UiStrings.K_NOTIF_OPACITY_RESET));
+        resetNotifBtn.setTextColor(COL_PRIMARY);
+        resetNotifBtn.setTextSize(11.5f);
+        resetNotifBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        resetNotifBtn.setGravity(Gravity.END);
+        resetNotifBtn.setPadding(0, dp(4), dp(2), dp(2));
+        MotionDirector.attachMicroTap(resetNotifBtn, 0.96f);
+        resetNotifBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticTick(v);
+                prefs.edit()
+                        .putInt(BlurPrefs.KEY_NOTIF_OPACITY_PCT, BlurPrefs.DEF_NOTIF_OPACITY_PCT)
+                        .apply();
+                notifOpacitySl.setValue(BlurPrefs.DEF_NOTIF_OPACITY_PCT);
+            }
+        });
+        notifControlsBox.addView(resetNotifBtn);
+        sysCard.addView(notifControlsBox);
+        // Contenedor colapsable con previsualizador 120 Hz y 2 deslizantes (v3.3.1) para fondo claro
+        final LinearLayout clearBgControlsBox = new LinearLayout(this);
+        clearBgControlsBox.setOrientation(LinearLayout.VERTICAL);
+        clearBgControlsBox.setPadding(dp(4), dp(8), dp(4), dp(6));
+        final boolean clearBgInit = prefs.getBoolean(BlurPrefs.KEY_CLEAR_PANEL_BG, false);
+        clearBgControlsBox.setVisibility(clearBgInit ? View.VISIBLE : View.GONE);
+        clearBgControlsBox.setAlpha(clearBgInit ? 1f : 0f);
+
+        final LiquidGlassSwitchView clearBgSw = addToggleRowWithCallback(
+                sysCard, BlurPrefs.KEY_CLEAR_PANEL_BG, false,
+                tr(UiStrings.K_CLEAR_BG_T), tr(UiStrings.K_CLEAR_BG_S), true, new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean on = prefs.getBoolean(BlurPrefs.KEY_CLEAR_PANEL_BG, false);
+                        MotionDirector.BudgetTier budget = MotionDirector.resolveBudget(MainActivity.this);
+                        clearBgControlsBox.animate().cancel();
+                        if (budget == MotionDirector.BudgetTier.REDUCED_MOTION) {
+                            clearBgControlsBox.setAlpha(on ? 1f : 0f);
+                            clearBgControlsBox.setVisibility(on ? View.VISIBLE : View.GONE);
+                            return;
+                        }
+                        if (on) {
+                            clearBgControlsBox.setAlpha(0f);
+                            clearBgControlsBox.setVisibility(View.VISIBLE);
+                            clearBgControlsBox.animate()
+                                    .alpha(1f)
+                                    .setDuration(MotionDirector.DUR_EXPAND_MEDIUM)
+                                    .start();
+                        } else {
+                            clearBgControlsBox.animate()
+                                    .alpha(0f)
+                                    .setDuration(MotionDirector.DUR_COLLAPSE_MEDIUM)
+                                    .withEndAction(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (!prefs.getBoolean(BlurPrefs.KEY_CLEAR_PANEL_BG, false)) {
+                                                clearBgControlsBox.setVisibility(View.GONE);
+                                            }
+                                        }
+                                    }).start();
+                        }
+                    }
+                });
+        if (clearBgSw == null) { /* keep ref used */ }
+
+        TextView clearPreviewLbl = new TextView(this);
+        clearPreviewLbl.setText(tr(UiStrings.K_CLEAR_BG_PREVIEW_TITLE));
+        clearPreviewLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        clearPreviewLbl.setTextSize(11.5f);
+        clearPreviewLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        clearPreviewLbl.setPadding(0, dp(2), 0, dp(6));
+        clearBgControlsBox.addView(clearPreviewLbl);
+
+        final int initClearBlur = prefs.getInt(BlurPrefs.KEY_CLEAR_PANEL_BLUR_PCT, BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT);
+        final int initClearDim = prefs.getInt(BlurPrefs.KEY_CLEAR_PANEL_DIM_PCT, BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT);
+        final ClearPanelPreviewView clearPrev = new ClearPanelPreviewView(
+                this, readCurrentConfig(), initClearBlur, initClearDim);
+        clearPrev.setLabels(
+                tr(UiStrings.K_CLEAR_BG_MOCK_QS),
+                tr(UiStrings.K_CLEAR_BG_MOCK_NOTIF_T),
+                tr(UiStrings.K_CLEAR_BG_MOCK_NOTIF_S));
+        clearPanelPreviewView = clearPrev;
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(124));
+        cpLp.bottomMargin = dp(4);
+        clearBgControlsBox.addView(clearPrev, cpLp);
+
+        final LiquidGlassSliderView clearBlurSl = addIntSliderWithCallback(
+                clearBgControlsBox, BlurPrefs.KEY_CLEAR_PANEL_BLUR_PCT, BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT,
+                0, 100, tr(UiStrings.K_CLEAR_BG_BLUR_SLIDER), "%", new Runnable() {
+                    @Override
+                    public void run() {
+                        int val = prefs.getInt(BlurPrefs.KEY_CLEAR_PANEL_BLUR_PCT, BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT);
+                        clearPrev.setBlurPct(val);
+                    }
+                });
+        final LiquidGlassSliderView clearDimSl = addIntSliderWithCallback(
+                clearBgControlsBox, BlurPrefs.KEY_CLEAR_PANEL_DIM_PCT, BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT,
+                0, 60, tr(UiStrings.K_CLEAR_BG_DIM_SLIDER), "%", new Runnable() {
+                    @Override
+                    public void run() {
+                        int val = prefs.getInt(BlurPrefs.KEY_CLEAR_PANEL_DIM_PCT, BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT);
+                        clearPrev.setDimPct(val);
+                    }
+                });
+
+        TextView resetClearBtn = new TextView(this);
+        resetClearBtn.setText(tr(UiStrings.K_CLEAR_BG_RESET));
+        resetClearBtn.setTextColor(COL_PRIMARY);
+        resetClearBtn.setTextSize(11.5f);
+        resetClearBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        resetClearBtn.setGravity(Gravity.END);
+        resetClearBtn.setPadding(0, dp(4), dp(2), dp(2));
+        MotionDirector.attachMicroTap(resetClearBtn, 0.96f);
+        resetClearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticTick(v);
+                prefs.edit()
+                        .putInt(BlurPrefs.KEY_CLEAR_PANEL_BLUR_PCT, BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT)
+                        .putInt(BlurPrefs.KEY_CLEAR_PANEL_DIM_PCT, BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT)
+                        .apply();
+                clearBlurSl.setValue(BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT);
+                clearDimSl.setValue(BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT);
+                clearPrev.setBlurPct(BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT);
+                clearPrev.setDimPct(BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT);
+            }
+        });
+        clearBgControlsBox.addView(resetClearBtn);
+        sysCard.addView(clearBgControlsBox);
         addToggleRow(sysCard, BlurPrefs.KEY_DIALOG_BLUR, true,
                 tr(UiStrings.K_DIALOG_BLUR_T), tr(UiStrings.K_DIALOG_BLUR_S), true);
         addToggleRow(sysCard, BlurPrefs.KEY_UNLOCK_API, true,
                 tr(UiStrings.K_UNLOCK_API_T), tr(UiStrings.K_UNLOCK_API_S), true);
 
+        // Card 3: iOS Status Bar (colapsable, sin quinta pestaña en LiquidGlassDockView)
+        buildStatusBarCollapsibleCard(panel);
+
         return panel;
+    }
+
+    private void buildStatusBarCollapsibleCard(LinearLayout panel) {
+        final LinearLayout sbCard = createGlassCard(0x9900E5FF, 0x66D4AF37);
+        LinearLayout.LayoutParams sbCardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sbCardLp.topMargin = dp(12);
+        panel.addView(sbCard, sbCardLp);
+
+        boolean initialExpanded = prefs.getBoolean(BlurPrefs.KEY_SB_ENABLED, BlurPrefs.DEF_SB_ENABLED);
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(0, dp(2), 0, dp(2));
+        sbCard.addView(headerRow);
+
+        LinearLayout hTextCol = new LinearLayout(this);
+        hTextCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hColLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        hColLp.rightMargin = dp(10);
+
+        TextView hTitle = new TextView(this);
+        hTitle.setText(tr(UiStrings.K_SB_CARD_TITLE));
+        hTitle.setTextColor(COL_PRIMARY);
+        hTitle.setTextSize(11.5f);
+        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        hTextCol.addView(hTitle);
+
+        TextView hSub = new TextView(this);
+        hSub.setText(tr(UiStrings.K_SB_CARD_SUB));
+        hSub.setTextColor(COL_ON_SURFACE_VARIANT);
+        hSub.setTextSize(11.2f);
+        hSub.setPadding(0, dp(2), 0, 0);
+        hTextCol.addView(hSub);
+        headerRow.addView(hTextCol, hColLp);
+
+        final TextView chevron = new TextView(this);
+        chevron.setText("›");
+        chevron.setTextDirection(View.TEXT_DIRECTION_LTR);
+        chevron.setTextColor(COL_SECONDARY);
+        chevron.setTextSize(20f);
+        chevron.setTypeface(Typeface.DEFAULT_BOLD);
+        chevron.setGravity(Gravity.CENTER);
+        chevron.setRotation(initialExpanded ? 90f : 0f);
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        headerRow.addView(chevron, chLp);
+
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(initialExpanded ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bodyLp.topMargin = dp(10);
+        sbCard.addView(body, bodyLp);
+
+        // Franja de vista previa estatica ligera (sin RenderEffect ni vidrio anidado)
+        LinearLayout previewStrip = new LinearLayout(this);
+        previewStrip.setOrientation(LinearLayout.HORIZONTAL);
+        previewStrip.setGravity(Gravity.CENTER);
+        previewStrip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        previewStrip.setPadding(dp(14), dp(10), dp(14), dp(10));
+        previewStrip.setBackground(surfaceRowBg());
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        psLp.bottomMargin = dp(10);
+
+        float dens = getResources().getDisplayMetrics().density;
+        final StatusBarIconDrawables.IosSignalDrawable pvSig = new StatusBarIconDrawables.IosSignalDrawable(dens);
+        final StatusBarIconDrawables.IosWifiDrawable pvWifi = new StatusBarIconDrawables.IosWifiDrawable(dens);
+        final StatusBarIconDrawables.IosBatteryDrawable pvBat = new StatusBarIconDrawables.IosBatteryDrawable(dens);
+        final StatusBarIconDrawables.IosBatteryDrawable pvBatChg = new StatusBarIconDrawables.IosBatteryDrawable(dens);
+
+        int initStyle = prefs.getInt(BlurPrefs.KEY_SB_ICON_STYLE, BlurPrefs.DEF_SB_ICON_STYLE);
+        int initBat26Mode = prefs.getInt(BlurPrefs.KEY_SB_BAT_IOS26_PCT_MODE, BlurPrefs.DEF_SB_BAT_IOS26_PCT_MODE);
+        boolean initPvInside = (initStyle == BlurPrefs.SB_STYLE_IOS_27) || (initBat26Mode == BlurPrefs.SB_BAT_PCT_INSIDE);
+        boolean initPvSide = (initStyle == BlurPrefs.SB_STYLE_IOS_26) && (initBat26Mode == BlurPrefs.SB_BAT_PCT_SIDE);
+        pvSig.updateState(initStyle, 3, false, false, Color.WHITE);
+        pvWifi.updateState(initStyle, 3, true, false, Color.WHITE);
+        pvBat.updateState(initStyle, 63, false, false, initPvInside, initPvSide, Color.WHITE);
+        pvBatChg.updateState(initStyle, 100, true, false, initPvInside, initPvSide, Color.WHITE);
+
+        addPreviewIcon(previewStrip, pvSig, dp(22), dp(15), dp(12));
+        addPreviewIcon(previewStrip, pvWifi, dp(20), dp(15), dp(12));
+        final ImageView pvBatIv = addPreviewIconReturn(previewStrip, pvBat, dp(initPvSide ? 50 : 34), dp(15), dp(12));
+        final ImageView pvBatChgIv = addPreviewIconReturn(previewStrip, pvBatChg, dp(initPvSide ? 50 : 34), dp(15), 0);
+        body.addView(previewStrip, psLp);
+
+        // Switch maestro sb_enabled (aviso de reinicio tanto al activar como al desactivar)
+        LinearLayout enableRow = new LinearLayout(this);
+        enableRow.setOrientation(LinearLayout.HORIZONTAL);
+        enableRow.setGravity(Gravity.CENTER_VERTICAL);
+        enableRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        enableRow.setBackground(surfaceRowBg());
+
+        LinearLayout enTextCol = new LinearLayout(this);
+        enTextCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams enColLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        enColLp.rightMargin = dp(10);
+
+        TextView enTitle = new TextView(this);
+        enTitle.setText(tr(UiStrings.K_SB_ENABLE_T));
+        enTitle.setTextColor(COL_ON_SURFACE);
+        enTitle.setTextSize(13.5f);
+        enTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        enTextCol.addView(enTitle);
+
+        TextView enSub = new TextView(this);
+        enSub.setText(tr(UiStrings.K_SB_ENABLE_S));
+        enSub.setTextColor(COL_SECONDARY);
+        enSub.setTextSize(11.2f);
+        enTextCol.addView(enSub);
+        enableRow.addView(enTextCol, enColLp);
+
+        LiquidGlassSwitchView sbMasterSw = new LiquidGlassSwitchView(this);
+        sbMasterSw.setContentDescription(tr(UiStrings.K_SB_ENABLE_T));
+        sbMasterSw.setChecked(prefs.getBoolean(BlurPrefs.KEY_SB_ENABLED, BlurPrefs.DEF_SB_ENABLED), false);
+        sbMasterSw.setOnCheckedChangeListener(new LiquidGlassSwitchView.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(LiquidGlassSwitchView view, boolean isChecked) {
+                prefs.edit().putBoolean(BlurPrefs.KEY_SB_ENABLED, isChecked).apply();
+                Toast.makeText(MainActivity.this, tr(UiStrings.K_SB_ENABLE_S), Toast.LENGTH_LONG).show();
+            }
+        });
+        enableRow.addView(sbMasterSw);
+        body.addView(enableRow);
+
+        // Selector de Preset rapido: iOS Puro | Hibrido | Personalizado
+        TextView presetLbl = new TextView(this);
+        presetLbl.setText(tr(UiStrings.K_SB_PRESET_LABEL));
+        presetLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        presetLbl.setTextSize(10.5f);
+        presetLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        presetLbl.setPadding(0, dp(10), 0, dp(6));
+        body.addView(presetLbl);
+
+        final int[] presetMap = new int[]{
+                BlurPrefs.SB_PRESET_IOS_PURE,
+                BlurPrefs.SB_PRESET_HYBRID,
+                BlurPrefs.SB_PRESET_CUSTOM
+        };
+        int curPreset = prefs.getInt(BlurPrefs.KEY_SB_PRESET, BlurPrefs.DEF_SB_PRESET);
+        int initPresetIdx = (curPreset == BlurPrefs.SB_PRESET_IOS_PURE) ? 0
+                : (curPreset == BlurPrefs.SB_PRESET_HYBRID ? 1 : 2);
+        final LiquidGlassSegmentedView sbPresetSeg = new LiquidGlassSegmentedView(this);
+        sbPresetSeg.setAccentStyle(false);
+        sbPresetSeg.setOptions(new String[]{
+                tr(UiStrings.K_SB_PRESET_IOS),
+                tr(UiStrings.K_SB_PRESET_HYBRID),
+                tr(UiStrings.K_SB_PRESET_CUSTOM)
+        }, initPresetIdx);
+        body.addView(sbPresetSeg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
+
+        // Selector segmentado iOS 26 | iOS 27
+        TextView styleLbl = new TextView(this);
+        styleLbl.setText(tr(UiStrings.K_SB_STYLE_LABEL));
+        styleLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        styleLbl.setTextSize(10.5f);
+        styleLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        styleLbl.setPadding(0, dp(10), 0, dp(6));
+        body.addView(styleLbl);
+
+        final LiquidGlassSegmentedView sbStyleSeg = new LiquidGlassSegmentedView(this);
+        sbStyleSeg.setAccentStyle(true);
+        sbStyleSeg.setOptions(new String[]{"iOS 26", "iOS 27"}, initStyle);
+        body.addView(sbStyleSeg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+
+        // Helper para marcar preset como Personalizado al tocar cualquier control individual
+        final Runnable markCustomPreset = new Runnable() {
+            @Override
+            public void run() {
+                prefs.edit().putInt(BlurPrefs.KEY_SB_PRESET, BlurPrefs.SB_PRESET_CUSTOM).apply();
+                sbPresetSeg.setSelectedIndex(2, false);
+            }
+        };
+
+        // Helper para refrescar preview de bateria segun estilo y modo de % iOS 26
+        final TextView[] batPctLblRef = new TextView[1];
+        final LiquidGlassSegmentedView[] batPctSegRef = new LiquidGlassSegmentedView[1];
+        final Runnable refreshSbPreview = new Runnable() {
+            @Override
+            public void run() {
+                int st = prefs.getInt(BlurPrefs.KEY_SB_ICON_STYLE, BlurPrefs.DEF_SB_ICON_STYLE);
+                int b26 = prefs.getInt(BlurPrefs.KEY_SB_BAT_IOS26_PCT_MODE, BlurPrefs.DEF_SB_BAT_IOS26_PCT_MODE);
+                boolean is27 = (st == BlurPrefs.SB_STYLE_IOS_27);
+                boolean showInside = is27 || (b26 == BlurPrefs.SB_BAT_PCT_INSIDE);
+                boolean showSide = (!is27) && (b26 == BlurPrefs.SB_BAT_PCT_SIDE);
+                pvSig.updateState(st, 3, false, false, Color.WHITE);
+                pvWifi.updateState(st, 3, true, false, Color.WHITE);
+                pvBat.updateState(st, 63, false, false, showInside, showSide, Color.WHITE);
+                pvBatChg.updateState(st, 100, true, false, showInside, showSide, Color.WHITE);
+                int batW = dp(showSide ? 50 : 34);
+                ViewGroup.LayoutParams lp1 = pvBatIv.getLayoutParams();
+                ViewGroup.LayoutParams lp2 = pvBatChgIv.getLayoutParams();
+                if (lp1 != null && lp1.width != batW) { lp1.width = batW; pvBatIv.setLayoutParams(lp1); }
+                if (lp2 != null && lp2.width != batW) { lp2.width = batW; pvBatChgIv.setLayoutParams(lp2); }
+                int pctRowVis = is27 ? View.GONE : View.VISIBLE;
+                if (batPctLblRef[0] != null) batPctLblRef[0].setVisibility(pctRowVis);
+                if (batPctSegRef[0] != null) batPctSegRef[0].setVisibility(pctRowVis);
+            }
+        };
+
+        sbStyleSeg.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                int st = (index == 1) ? BlurPrefs.SB_STYLE_IOS_27 : BlurPrefs.SB_STYLE_IOS_26;
+                prefs.edit().putInt(BlurPrefs.KEY_SB_ICON_STYLE, st).apply();
+                markCustomPreset.run();
+                refreshSbPreview.run();
+            }
+        });
+
+        // Sub-toggles base (true por defecto)
+        final LiquidGlassSwitchView sigIosSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_SIGNAL_IOS, BlurPrefs.DEF_SB_SIGNAL_IOS,
+                tr(UiStrings.K_SB_SIGNAL_T), tr(UiStrings.K_SB_SIGNAL_S), true, markCustomPreset);
+        final LiquidGlassSwitchView wifiIosSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_WIFI_IOS, BlurPrefs.DEF_SB_WIFI_IOS,
+                tr(UiStrings.K_SB_WIFI_T), tr(UiStrings.K_SB_WIFI_S), true, markCustomPreset);
+        final LiquidGlassSwitchView batIosSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_BATTERY_IOS, BlurPrefs.DEF_SB_BATTERY_IOS,
+                tr(UiStrings.K_SB_BATTERY_T), tr(UiStrings.K_SB_BATTERY_S), true, markCustomPreset);
+
+        // Selector de porcentaje en bateria iOS 26 (oculto cuando iOS 27 esta activo)
+        TextView batPctLbl = new TextView(this);
+        batPctLbl.setText(tr(UiStrings.K_SB_BAT_PCT_LABEL));
+        batPctLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        batPctLbl.setTextSize(10.5f);
+        batPctLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        batPctLbl.setPadding(0, dp(10), 0, dp(6));
+        batPctLbl.setVisibility(initStyle == BlurPrefs.SB_STYLE_IOS_27 ? View.GONE : View.VISIBLE);
+        body.addView(batPctLbl);
+        batPctLblRef[0] = batPctLbl;
+
+        final LiquidGlassSegmentedView sbBatPctSeg = new LiquidGlassSegmentedView(this);
+        sbBatPctSeg.setAccentStyle(false);
+        sbBatPctSeg.setOptions(new String[]{
+                tr(UiStrings.K_SB_BAT_PCT_NONE),
+                tr(UiStrings.K_SB_BAT_PCT_INSIDE),
+                tr(UiStrings.K_SB_BAT_PCT_SIDE)
+        }, Math.max(0, Math.min(2, initBat26Mode)));
+        sbBatPctSeg.setVisibility(initStyle == BlurPrefs.SB_STYLE_IOS_27 ? View.GONE : View.VISIBLE);
+        sbBatPctSeg.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                prefs.edit().putInt(BlurPrefs.KEY_SB_BAT_IOS26_PCT_MODE, index).apply();
+                markCustomPreset.run();
+                refreshSbPreview.run();
+            }
+        });
+        body.addView(sbBatPctSeg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        batPctSegRef[0] = sbBatPctSeg;
+
+        // Selector Bluetooth: Nativo | Oculto | Solo conectado
+        TextView btLbl = new TextView(this);
+        btLbl.setText(tr(UiStrings.K_SB_BT_LABEL));
+        btLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        btLbl.setTextSize(10.5f);
+        btLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        btLbl.setPadding(0, dp(10), 0, dp(6));
+        body.addView(btLbl);
+
+        final LiquidGlassSegmentedView sbBtSeg = new LiquidGlassSegmentedView(this);
+        sbBtSeg.setAccentStyle(false);
+        sbBtSeg.setOptions(new String[]{
+                tr(UiStrings.K_SB_BT_NATIVE),
+                tr(UiStrings.K_SB_BT_HIDDEN),
+                tr(UiStrings.K_SB_BT_CONNECTED)
+        }, Math.max(0, Math.min(2, prefs.getInt(BlurPrefs.KEY_SB_BT_MODE, BlurPrefs.DEF_SB_BT_MODE))));
+        sbBtSeg.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                prefs.edit().putInt(BlurPrefs.KEY_SB_BT_MODE, index).apply();
+                markCustomPreset.run();
+            }
+        });
+        body.addView(sbBtSeg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+
+        // Ocultar velocidad de red KB/S solo barra superior
+        final LiquidGlassSwitchView hideSpeedSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_HIDE_NET_SPEED, BlurPrefs.DEF_SB_HIDE_NET_SPEED,
+                tr(UiStrings.K_SB_HIDE_SPEED_T), tr(UiStrings.K_SB_HIDE_SPEED_S), true, markCustomPreset);
+
+        // Notificaciones en barra colapsada: Nativas | Ocultas | Max 3
+        TextView notifLbl = new TextView(this);
+        notifLbl.setText(tr(UiStrings.K_SB_NOTIF_LABEL));
+        notifLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        notifLbl.setTextSize(10.5f);
+        notifLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        notifLbl.setPadding(0, dp(10), 0, dp(6));
+        body.addView(notifLbl);
+
+        final LiquidGlassSegmentedView sbNotifSeg = new LiquidGlassSegmentedView(this);
+        sbNotifSeg.setAccentStyle(false);
+        sbNotifSeg.setOptions(new String[]{
+                tr(UiStrings.K_SB_NOTIF_NATIVE),
+                tr(UiStrings.K_SB_NOTIF_HIDDEN),
+                tr(UiStrings.K_SB_NOTIF_MAX3)
+        }, Math.max(0, Math.min(2, prefs.getInt(BlurPrefs.KEY_SB_NOTIF_MODE, BlurPrefs.DEF_SB_NOTIF_MODE))));
+        sbNotifSeg.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                prefs.edit().putInt(BlurPrefs.KEY_SB_NOTIF_MODE, index).apply();
+                markCustomPreset.run();
+            }
+        });
+        body.addView(sbNotifSeg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+
+        // Reloj estilo iOS (toggle + sliders + enlace rapido para restablecer reloj)
+        final LiquidGlassSwitchView clockIosSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_CLOCK_IOS, BlurPrefs.DEF_SB_CLOCK_IOS,
+                tr(UiStrings.K_SB_CLOCK_T), tr(UiStrings.K_SB_CLOCK_S), true, markCustomPreset);
+
+        final LiquidGlassSliderView clkSizeSl = addIntSliderWithCallback(
+                body, BlurPrefs.KEY_SB_CLOCK_SIZE_PCT, BlurPrefs.DEF_SB_CLOCK_SIZE_PCT,
+                85, 120, tr(UiStrings.K_SB_CLOCK_SIZE), "%", markCustomPreset);
+        final LiquidGlassSliderView clkSpaceSl = addIntSliderWithCallback(
+                body, BlurPrefs.KEY_SB_CLOCK_LETTER_SPACING, BlurPrefs.DEF_SB_CLOCK_LETTER_SPACING,
+                -4, 4, tr(UiStrings.K_SB_CLOCK_SPACING), "", markCustomPreset);
+        final LiquidGlassSliderView clkWeightSl = addIntSliderWithCallback(
+                body, BlurPrefs.KEY_SB_CLOCK_WEIGHT, BlurPrefs.DEF_SB_CLOCK_WEIGHT,
+                400, 700, tr(UiStrings.K_SB_CLOCK_WEIGHT), "", markCustomPreset);
+
+        TextView resetClockLink = new TextView(this);
+        resetClockLink.setText(tr(UiStrings.K_SB_RESET_CLOCK));
+        resetClockLink.setTextColor(COL_PRIMARY);
+        resetClockLink.setTextSize(11.5f);
+        resetClockLink.setTypeface(Typeface.DEFAULT_BOLD);
+        resetClockLink.setGravity(Gravity.END);
+        resetClockLink.setPadding(0, dp(4), dp(2), dp(4));
+        MotionDirector.attachMicroTap(resetClockLink, 0.96f);
+        resetClockLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticTick(v);
+                prefs.edit()
+                        .putBoolean(BlurPrefs.KEY_SB_CLOCK_IOS, false)
+                        .putInt(BlurPrefs.KEY_SB_CLOCK_SIZE_PCT, 100)
+                        .putInt(BlurPrefs.KEY_SB_CLOCK_LETTER_SPACING, 0)
+                        .putInt(BlurPrefs.KEY_SB_CLOCK_WEIGHT, 600)
+                        .apply();
+                clockIosSw.setChecked(false, true);
+                clkSizeSl.setValue(100);
+                clkSpaceSl.setValue(0);
+                clkWeightSl.setValue(600);
+            }
+        });
+        body.addView(resetClockLink);
+
+        // ---------------------------------------------------------------------
+        // Lote 2: Iconos secundarios (CSV), 4G/5G/VoLTE, flechas I/O,
+        // punto de privacidad iOS y geometria de barra/bloqueo
+        // ---------------------------------------------------------------------
+        TextView secIconsLbl = new TextView(this);
+        secIconsLbl.setText(tr(UiStrings.K_SB_SEC_ICONS_LABEL));
+        secIconsLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        secIconsLbl.setTextSize(11.5f);
+        secIconsLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        secIconsLbl.setPadding(0, dp(10), 0, dp(4));
+        body.addView(secIconsLbl);
+
+        final int[] slotLabelKeys = new int[]{
+                UiStrings.K_SB_SLOT_ALARM,
+                UiStrings.K_SB_SLOT_SILENT,
+                UiStrings.K_SB_SLOT_DND,
+                UiStrings.K_SB_SLOT_LOCATION,
+                UiStrings.K_SB_SLOT_VPN,
+                UiStrings.K_SB_SLOT_NFC,
+                UiStrings.K_SB_SLOT_HOTSPOT,
+                UiStrings.K_SB_SLOT_OTHER
+        };
+        final String[][] slotTokenGroups = new String[][]{
+                new String[]{"alarm_clock"},
+                new String[]{"mute", "volume"},
+                new String[]{"zen"},
+                new String[]{"location"},
+                new String[]{"vpn"},
+                new String[]{"nfc"},
+                new String[]{"hotspot"},
+                new String[]{"power_save", "rotate", "data_saver", "headset"}
+        };
+        final TextView[] slotChipViews = new TextView[slotLabelKeys.length];
+        final Runnable refreshSlotChips = new Runnable() {
+            @Override
+            public void run() {
+                String csv = prefs.getString(BlurPrefs.KEY_SB_HIDDEN_SLOTS, BlurPrefs.DEF_SB_HIDDEN_SLOTS);
+                for (int i = 0; i < slotChipViews.length; i++) {
+                    TextView chip = slotChipViews[i];
+                    if (chip == null) continue;
+                    boolean active = BlurPrefs.hasCsvToken(csv, slotTokenGroups[i][0]);
+                    chip.setTextColor(active ? COL_PRIMARY : COL_ON_SURFACE_VARIANT);
+                    chip.setBackground(pillBtnBg(
+                            active ? 0x2800E5FF : 0x16FFFFFF,
+                            active ? 0xD600E5FF : 0x33FFFFFF));
+                }
+            }
+        };
+
+        for (int rowIdx = 0; rowIdx < 2; rowIdx++) {
+            LinearLayout chipRow = new LinearLayout(this);
+            chipRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            crLp.bottomMargin = dp(6);
+            for (int col = 0; col < 4; col++) {
+                final int idx = rowIdx * 4 + col;
+                final TextView chip = new TextView(this);
+                chip.setText(tr(slotLabelKeys[idx]));
+                chip.setTextSize(10.5f);
+                chip.setTypeface(Typeface.DEFAULT_BOLD);
+                chip.setGravity(Gravity.CENTER);
+                chip.setMaxLines(1);
+                chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                chip.setPadding(dp(4), dp(7), dp(4), dp(7));
+                chip.setMinHeight(dp(34));
+                MotionDirector.attachMicroTap(chip, 0.94f);
+                chip.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        MotionDirector.hapticTick(v);
+                        String curCsv = prefs.getString(BlurPrefs.KEY_SB_HIDDEN_SLOTS, BlurPrefs.DEF_SB_HIDDEN_SLOTS);
+                        boolean isActive = BlurPrefs.hasCsvToken(curCsv, slotTokenGroups[idx][0]);
+                        String nextCsv = BlurPrefs.toggleCsvTokens(curCsv, slotTokenGroups[idx], !isActive);
+                        prefs.edit().putString(BlurPrefs.KEY_SB_HIDDEN_SLOTS, nextCsv).apply();
+                        refreshSlotChips.run();
+                        markCustomPreset.run();
+                    }
+                });
+                slotChipViews[idx] = chip;
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (col < 3) clp.rightMargin = dp(5);
+                chipRow.addView(chip, clp);
+            }
+            body.addView(chipRow, crLp);
+        }
+        refreshSlotChips.run();
+
+        final LiquidGlassSwitchView hideMobTypeSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_HIDE_MOBILE_TYPE, BlurPrefs.DEF_SB_HIDE_MOBILE_TYPE,
+                tr(UiStrings.K_SB_HIDE_MOB_TYPE_T), tr(UiStrings.K_SB_HIDE_MOB_TYPE_S), true, markCustomPreset);
+        final LiquidGlassSwitchView hideIoSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_HIDE_IO_ARROWS, BlurPrefs.DEF_SB_HIDE_IO_ARROWS,
+                tr(UiStrings.K_SB_HIDE_IO_T), tr(UiStrings.K_SB_HIDE_IO_S), true, markCustomPreset);
+        final LiquidGlassSwitchView privDotSw = addToggleRowWithCallback(
+                body, BlurPrefs.KEY_SB_PRIVACY_DOT_IOS, BlurPrefs.DEF_SB_PRIVACY_DOT_IOS,
+                tr(UiStrings.K_SB_PRIVACY_DOT_T), tr(UiStrings.K_SB_PRIVACY_DOT_S), true, markCustomPreset);
+
+        TextView layoutLbl = new TextView(this);
+        layoutLbl.setText(tr(UiStrings.K_SB_LAYOUT_LABEL));
+        layoutLbl.setTextColor(COL_ON_SURFACE_VARIANT);
+        layoutLbl.setTextSize(11.5f);
+        layoutLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        layoutLbl.setPadding(0, dp(10), 0, dp(2));
+        body.addView(layoutLbl);
+
+        final LiquidGlassSliderView sidePadSl = addIntSliderWithCallback(
+                body, BlurPrefs.KEY_SB_SIDE_PADDING_DP, BlurPrefs.DEF_SB_SIDE_PADDING_DP,
+                -8, 16, tr(UiStrings.K_SB_SIDE_PAD), "dp", markCustomPreset);
+        final LiquidGlassSliderView iconScaleSl = addIntSliderWithCallback(
+                body, BlurPrefs.KEY_SB_ICON_SCALE_PCT, BlurPrefs.DEF_SB_ICON_SCALE_PCT,
+                85, 125, tr(UiStrings.K_SB_ICON_SCALE), "%", markCustomPreset);
+
+        TextView resetLayoutLink = new TextView(this);
+        resetLayoutLink.setText(tr(UiStrings.K_SB_RESET_LAYOUT));
+        resetLayoutLink.setTextColor(COL_PRIMARY);
+        resetLayoutLink.setTextSize(11.5f);
+        resetLayoutLink.setTypeface(Typeface.DEFAULT_BOLD);
+        resetLayoutLink.setGravity(Gravity.END);
+        resetLayoutLink.setPadding(0, dp(4), dp(2), dp(4));
+        MotionDirector.attachMicroTap(resetLayoutLink, 0.96f);
+        resetLayoutLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticTick(v);
+                prefs.edit()
+                        .putInt(BlurPrefs.KEY_SB_SIDE_PADDING_DP, BlurPrefs.DEF_SB_SIDE_PADDING_DP)
+                        .putInt(BlurPrefs.KEY_SB_ICON_SCALE_PCT, BlurPrefs.DEF_SB_ICON_SCALE_PCT)
+                        .apply();
+                sidePadSl.setValue(BlurPrefs.DEF_SB_SIDE_PADDING_DP);
+                iconScaleSl.setValue(BlurPrefs.DEF_SB_ICON_SCALE_PCT);
+            }
+        });
+        body.addView(resetLayoutLink);
+
+        // Boton local: restablece unicamente KEY_SB_* sin tocar sb_enabled ni el resto de BlurUI
+        TextView resetSbBtn = new TextView(this);
+        resetSbBtn.setText(tr(UiStrings.K_SB_RESET_LOCAL));
+        resetSbBtn.setTextColor(COL_ON_ERROR_CONTAINER);
+        resetSbBtn.setTextSize(12f);
+        resetSbBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        resetSbBtn.setGravity(Gravity.CENTER);
+        resetSbBtn.setMinHeight(dp(42));
+        resetSbBtn.setPadding(dp(12), dp(9), dp(12), dp(9));
+        resetSbBtn.setBackground(pillBtnBg(COL_ERROR_CONTAINER, COL_ERROR));
+        MotionDirector.attachMicroTap(resetSbBtn, 0.96f);
+        LinearLayout.LayoutParams rsbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rsbLp.topMargin = dp(10);
+        resetSbBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticConfirm(v);
+                BlurPrefs.resetStatusBarDefaultsKeepEnabled(prefs);
+                sbPresetSeg.setSelectedIndex(2, true);
+                sbStyleSeg.setSelectedIndex(BlurPrefs.DEF_SB_ICON_STYLE, true);
+                sigIosSw.setChecked(BlurPrefs.DEF_SB_SIGNAL_IOS, true);
+                wifiIosSw.setChecked(BlurPrefs.DEF_SB_WIFI_IOS, true);
+                batIosSw.setChecked(BlurPrefs.DEF_SB_BATTERY_IOS, true);
+                sbBatPctSeg.setSelectedIndex(BlurPrefs.DEF_SB_BAT_IOS26_PCT_MODE, true);
+                sbBtSeg.setSelectedIndex(BlurPrefs.DEF_SB_BT_MODE, true);
+                hideSpeedSw.setChecked(BlurPrefs.DEF_SB_HIDE_NET_SPEED, true);
+                sbNotifSeg.setSelectedIndex(BlurPrefs.DEF_SB_NOTIF_MODE, true);
+                clockIosSw.setChecked(BlurPrefs.DEF_SB_CLOCK_IOS, true);
+                clkSizeSl.setValue(BlurPrefs.DEF_SB_CLOCK_SIZE_PCT);
+                clkSpaceSl.setValue(BlurPrefs.DEF_SB_CLOCK_LETTER_SPACING);
+                clkWeightSl.setValue(BlurPrefs.DEF_SB_CLOCK_WEIGHT);
+                hideMobTypeSw.setChecked(BlurPrefs.DEF_SB_HIDE_MOBILE_TYPE, true);
+                hideIoSw.setChecked(BlurPrefs.DEF_SB_HIDE_IO_ARROWS, true);
+                privDotSw.setChecked(BlurPrefs.DEF_SB_PRIVACY_DOT_IOS, true);
+                sidePadSl.setValue(BlurPrefs.DEF_SB_SIDE_PADDING_DP);
+                iconScaleSl.setValue(BlurPrefs.DEF_SB_ICON_SCALE_PCT);
+                refreshSlotChips.run();
+                refreshSbPreview.run();
+                Toast.makeText(MainActivity.this, tr(UiStrings.K_SB_RESET_LOCAL_DONE), Toast.LENGTH_SHORT).show();
+            }
+        });
+        body.addView(resetSbBtn, rsbLp);
+
+        // Conectar presets despues de instanciar controles
+        sbPresetSeg.setOnOptionSelectedListener(new LiquidGlassSegmentedView.OnOptionSelectedListener() {
+            @Override
+            public void onOptionSelected(int index) {
+                int p = presetMap[Math.max(0, Math.min(2, index))];
+                SharedPreferences.Editor ed = prefs.edit().putInt(BlurPrefs.KEY_SB_PRESET, p);
+                if (p == BlurPrefs.SB_PRESET_IOS_PURE) {
+                    ed.putInt(BlurPrefs.KEY_SB_ICON_STYLE, BlurPrefs.SB_STYLE_IOS_27)
+                            .putInt(BlurPrefs.KEY_SB_BT_MODE, BlurPrefs.SB_BT_CONNECTED_ONLY)
+                            .putBoolean(BlurPrefs.KEY_SB_HIDE_NET_SPEED, true)
+                            .putInt(BlurPrefs.KEY_SB_NOTIF_MODE, BlurPrefs.SB_NOTIF_HIDDEN)
+                            .putBoolean(BlurPrefs.KEY_SB_CLOCK_IOS, true)
+                            .putBoolean(BlurPrefs.KEY_SB_HIDE_IO_ARROWS, true)
+                            .apply();
+                    sbStyleSeg.setSelectedIndex(1, true);
+                    sbBtSeg.setSelectedIndex(2, true);
+                    hideSpeedSw.setChecked(true, true);
+                    sbNotifSeg.setSelectedIndex(1, true);
+                    clockIosSw.setChecked(true, true);
+                    hideIoSw.setChecked(true, true);
+                } else if (p == BlurPrefs.SB_PRESET_HYBRID) {
+                    ed.putInt(BlurPrefs.KEY_SB_ICON_STYLE, BlurPrefs.SB_STYLE_IOS_26)
+                            .putInt(BlurPrefs.KEY_SB_BT_MODE, BlurPrefs.SB_BT_NATIVE)
+                            .putBoolean(BlurPrefs.KEY_SB_HIDE_NET_SPEED, true)
+                            .putInt(BlurPrefs.KEY_SB_NOTIF_MODE, BlurPrefs.SB_NOTIF_MAX3)
+                            .putBoolean(BlurPrefs.KEY_SB_CLOCK_IOS, true)
+                            .putBoolean(BlurPrefs.KEY_SB_HIDE_IO_ARROWS, false)
+                            .apply();
+                    sbStyleSeg.setSelectedIndex(0, true);
+                    sbBtSeg.setSelectedIndex(0, true);
+                    hideSpeedSw.setChecked(true, true);
+                    sbNotifSeg.setSelectedIndex(2, true);
+                    clockIosSw.setChecked(true, true);
+                    hideIoSw.setChecked(false, true);
+                } else {
+                    ed.apply();
+                }
+                refreshSbPreview.run();
+            }
+        });
+
+        final boolean[] expandedState = new boolean[]{initialExpanded};
+        MotionDirector.attachMicroTap(headerRow, 0.985f);
+        headerRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MotionDirector.hapticTick(v);
+                expandedState[0] = !expandedState[0];
+                boolean expand = expandedState[0];
+                MotionDirector.BudgetTier budget = MotionDirector.resolveBudget(MainActivity.this);
+                chevron.animate().cancel();
+                body.animate().cancel();
+                if (budget == MotionDirector.BudgetTier.REDUCED_MOTION) {
+                    chevron.setRotation(expand ? 90f : 0f);
+                    body.setAlpha(expand ? 1f : 0f);
+                    body.setVisibility(expand ? View.VISIBLE : View.GONE);
+                    return;
+                }
+                long dur = expand ? MotionDirector.DUR_EXPAND_MEDIUM : MotionDirector.DUR_COLLAPSE_MEDIUM;
+                chevron.animate().rotation(expand ? 90f : 0f).setDuration(dur).start();
+                if (expand) {
+                    body.setAlpha(0f);
+                    body.setVisibility(View.VISIBLE);
+                    body.animate().alpha(1f).setDuration(dur).start();
+                } else {
+                    body.animate().alpha(0f).setDuration(dur).withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!expandedState[0]) {
+                                body.setVisibility(View.GONE);
+                            }
+                        }
+                    }).start();
+                }
+            }
+        });
+    }
+
+    private void addPreviewIcon(LinearLayout parent, Drawable d, int widthPx, int heightPx, int rightMarginPx) {
+        addPreviewIconReturn(parent, d, widthPx, heightPx, rightMarginPx);
+    }
+
+    private ImageView addPreviewIconReturn(LinearLayout parent, Drawable d, int widthPx, int heightPx, int rightMarginPx) {
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(d);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(widthPx, heightPx);
+        lp.rightMargin = rightMarginPx;
+        parent.addView(iv, lp);
+        return iv;
     }
 
     private LinearLayout buildOpticsTab() {
@@ -1404,6 +2213,12 @@ public class MainActivity extends Activity {
 
     private void addToggleRow(LinearLayout parent, final String key, boolean defVal,
                               String title, String sub, boolean topGap) {
+        addToggleRowWithCallback(parent, key, defVal, title, sub, topGap, null);
+    }
+
+    private LiquidGlassSwitchView addToggleRowWithCallback(
+            LinearLayout parent, final String key, boolean defVal,
+            String title, String sub, boolean topGap, final Runnable onChanged) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1437,6 +2252,7 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(LiquidGlassSwitchView view, boolean isChecked) {
                 prefs.edit().putBoolean(key, isChecked).apply();
+                if (onChanged != null) onChanged.run();
             }
         });
         row.addView(sw);
@@ -1445,10 +2261,17 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         if (topGap) rowLp.topMargin = dp(8);
         parent.addView(row, rowLp);
+        return sw;
     }
 
     private void addIntSlider(LinearLayout parent, final String key, int defVal,
                               final int minVal, final int maxVal, final String title, final String unit) {
+        addIntSliderWithCallback(parent, key, defVal, minVal, maxVal, title, unit, null);
+    }
+
+    private LiquidGlassSliderView addIntSliderWithCallback(LinearLayout parent, final String key, int defVal,
+                                                         final int minVal, final int maxVal, final String title,
+                                                         final String unit, final Runnable onChanged) {
         int cur = prefs.getInt(key, defVal);
         LinearLayout labelRow = new LinearLayout(this);
         labelRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1479,12 +2302,17 @@ public class MainActivity extends Activity {
                 valueTv.setText(String.format(Locale.US, "%d %s", value, unit));
                 if (fromUser) {
                     prefs.edit().putInt(key, value).apply();
-                    refreshLivePreview();
+                    if (onChanged != null) {
+                        onChanged.run();
+                    } else {
+                        refreshLivePreview();
+                    }
                 }
             }
         });
         parent.addView(sb, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
+        return sb;
     }
 
     private void refreshStatus() {

@@ -1,6 +1,6 @@
 # ESTADO_PROYECTO — ElKing BlurUI
 
-> **Actualizado:** 2026-12-20  
+> **Actualizado:** 2026-12-27  
 > **Carpeta raíz:** `C:\Users\elkin\Documents\ElKingTech-BlurUI-TempRoot`  
 > **Paquete:** `com.elkingtech.blurui` · **Repo GitHub:** `Elkin151123/ElKingTech-BlurUI-TempRoot`  
 > **Skills compartidas:** `liquid-glass-maestro` (v3.3.0), `motion-maestro` (v1.2.0), `compatibilidad_andorid` (API 33–36)
@@ -10,7 +10,7 @@
 ## 1. Objetivo actual y versión activa
 Módulo LSPosed/Xposed (Temp-Root Safe) que aplica estética **Liquid Glass** (refracción, dispersión cromática, filo especular diagonal `30°`/`210°`), centro de control multi-página estilo iOS 26 (Controles → Música → Modos), menús expandidos por pulsación larga (`Haptic Touch`) y notificaciones/volumen translúcidos sobre SystemUI (AOSP y Transsion XOS/HiOS 13–16).
 
-* **Versión activa local:** `2.2.0-beta.10` (`versionCode=229`) — **Validado en Android 16** (solo interfaz y los 8 idiomas `es`, `en`, `id`, `pt-BR`, `ru`, `zh-CN`, `hi`, `ar` + `Sistema / Auto` vía `UiStrings.java`; `API 33 a 35 sin prueba física`; `android:supportsRtl="false"` temporal hasta auditar vistas `Canvas` en RTL; sin publicar aún en GitHub ni Telegram).
+* **Versión activa local:** `2.2.0-beta.24` (`versionCode=243`, rama `feat/ios-statusbar`) — **Validado en Android 16 (Infinix X6855)** (`SystemUI PID 14719`, `0` errores). Añade el deslizante **`Opacidad de notificaciones`** (`notif_opacity_pct`, `0..100 %`, defecto `35 %`) + botón **`Restablecer notificaciones`** en bloque colapsable bajo `Tarjetas de Notificaciones`, y corrige el bypass de `com.transsion.utils.LiquidGlassShadow.draw` acotado a `inNotifDraw` para que la opacidad actúe de forma real y continua tanto con `Fondo claro` activo como desactivado. Conserva el fix EGL progresivo de `beta.23` (`EglTextureView.blurBitmapInner`). `8` idiomas `160/160`, `24/24` claves enlazadas; `API 33 a 35 sin prueba física`; `android:supportsRtl="false"` temporal; sin publicar en GitHub ni Telegram. APKs `beta.10`–`beta.23` intactos.
 * **Último release público en GitHub:** `v2.2.0-beta.7` (pre-release, **144 descargas** al 2026-12-18; `beta.2`: 114 dl, `beta.1`: 155 dl).
 
 ---
@@ -27,6 +27,8 @@ Toolchain **Java 11 puro** compilado con `build_apk.ps1` (`javac --release 11`, 
   * `app/src/com/elkingtech/blurui/motion/MotionDirector.java` (animaciones GPU 120 Hz + `ANIMATOR_DURATION_SCALE == 0f`)
 * **Hooks SystemUI y UI iOS 26:**
   * `app/src/com/elkingtech/blurui/hook/BlurMainHook.java`
+  * `app/src/com/elkingtech/blurui/hook/StatusBarHook.java` (hooks aislados iOS Status Bar, solo instalados si `sb_enabled=true`)
+  * `app/src/com/elkingtech/blurui/statusbar/StatusBarIconDrawables.java` (drawables Java 11 `iOS 26` / `iOS 27`, cero GC en `draw`)
   * `app/src/com/elkingtech/blurui/hook/IosControlCenterPager.java` (página Media transparente + `CleanTrackBar` + indicador lateral limpio)
   * `app/src/com/elkingtech/blurui/hook/IosExpandedControlOverlay.java` (overlays long-press: Brillo, Volumen y Linterna)
   * `app/src/com/elkingtech/blurui/hook/VectorIconDrawable.java` (iconos vectoriales blancos puros, cero emojis)
@@ -61,17 +63,26 @@ Toolchain **Java 11 puro** compilado con `build_apk.ps1` (`javac --release 11`, 
 ---
 
 ## 5. Errores abiertos o tareas pendientes con prioridad
-1. **[P0 — Validación física pendiente]** Confirmar en vivo el último ajuste `ACTION_MOVE` del paginador continuo (`Controles → Música → Modos` sin cerrar el panel y cierre desde franja inferior `64dp`). *(Ya validados en Android 16: interfaz, 8 idiomas, diálogo de idioma al 88%, páginas Música/Modos con bisel único + iconos vectoriales sin emojis, y overlays long-press de Brillo/Volumen).*
-2. **[P1 — Issue GitHub `#2` abierto]** `not work on hios 14` (`@ahabluys282-code`, 0 comentarios) — pedir feedback o confirmar si `beta.9` (fallback AOSP/HiOS 14) lo resuelve.
-3. **[P1 — Issue GitHub `#1` abierto]** `system ui has been stopped` (`@amasry592-lang`, 1 comentario) — esperar reporte del nuevo recolector `ElKingDiagLogger` / `DiagnosticReportExporter`.
-4. **[P2 — Publicación]** Solo cuando el usuario lo autorice, preparar vista previa de GitHub Pre-Release + anuncio Telegram English-first para `v2.2.0-beta.10`.
+1. **[P1 — Issue GitHub `#2` abierto]** `not work on hios 14` (`@ahabluys282-code`, 0 comentarios) — pedir feedback o confirmar si `beta.9` (fallback AOSP/HiOS 14) lo resuelve.
+2. **[P1 — Issue GitHub `#1` abierto]** `system ui has been stopped` (`@amasry592-lang`, 1 comentario) — esperar reporte del nuevo recolector `ElKingDiagLogger` / `DiagnosticReportExporter`.
+3. **[P2 — Publicación]** Solo cuando el usuario lo autorice, preparar vista previa de GitHub Pre-Release + anuncio Telegram English-first.
 
 ---
 
 ## 6. Última compilación confirmada y puntos a revisar en Android 13 a 15
-* **APK confirmado:** `ElKingBlurUI_v2.2.0-beta.10.apk` (`193,305` bytes, `2026-12-20 21:17:13`; `ElKingBlurUI_v2.2.0-beta.9.apk` conservado intacto en `185,113` bytes).
-* **Estado:** `Validado en Android 16` en **2 equipos** (`Infinix X6855` y `TECNO LI7` con ROM custom `X6886-16.3.0.140SP15`, ambos `API 36` y `mBlurEnabled=false`); último hook `QCPanelView.dispatchTouchEvent` para swipe continuo **instalado en `TECNO-LI7`, pendiente de reinicio de `SystemUI` y prueba en vivo**; `API 33 a 35 sin prueba física`; `android:supportsRtl="false"` temporal hasta auditar vistas `Canvas` en RTL.
-* **Verificaciones:** `BUILD_EXIT=0`, `apksigner verify` OK, `audit_android_compat.py` (35 archivos) → `WARNINGS: 0 | INFOS: 0`, paridad i18n `8/8` tablas (`95/95` claves, cero vacías/nulas), `0` claves `BlurPrefs` faltantes en `MainActivity.java`. Respaldos en `C:\Users\elkin\Documents\backups\BlurUI_pre_i18n\` y `C:\Users\elkin\Documents\backups\BlurUI_pre_cc_redesign\`.
+* **APK confirmado:** `ElKingBlurUI_v2.2.0-beta.24.apk` (`246,553` bytes, `2026-12-27`; `beta.23`: `242,457` B, `beta.22`: `242,457` B, `beta.21`: `242,457` B, `beta.20`: `238,361` B, `beta.19`: `226,073` B, `beta.18`–`beta.10` todos intactos).
+* **Estado:** `Validado en Android 16` (`Infinix X6855` / `API 36`, `SystemUI PID 14719`, `0` errores en `ElKingDiag`/`AndroidRuntime:E`/`NoSuchMethodError`); `API 33 a 35 sin prueba física`; `android:supportsRtl="false"` temporal hasta auditar vistas `Canvas` en RTL.
+* **Verificaciones (`beta.24`):** `BUILD_EXIT=0`, `apksigner verify` OK, `audit_android_compat.py` (32 archivos en `app`) → `WARNINGS: 0 | INFOS: 1` (`RES_ID` en `StatusBarHook.java`), paridad i18n `8/8` tablas (`160/160` claves, cero vacías, `0` diffs de especificadores, `IDX_AR` `U+2066/U+2069` balanceados vía `ltr(...)`), `24/24` claves `KEY_SB_*` + `KEY_CLEAR_PANEL_*` + `KEY_NOTIF_OPACITY_PCT` enlazadas (`missing_in_main=[]`).
+  * **Opacidad real de notificaciones (`X6855`, `PID 14719`):** `b24_shade_notif_85_v2.png` (`~85 %`, tarjetas sólidas de alto contraste) vs `b24_shade_notif_05_v2.png` (`~5 %`, cristal ultra transparente) + `Restablecer notificaciones` → `35 %` (`b24_notif_reset.png`).
+  * **Blur progresivo real EGL en `Fondo claro` (`X6855`, `PID 8332`):** `EglTextureView.blurBitmapInner pct=66 orig=200 scaled=132` (`b23_qs_blur_65_v2.png` vs `b23_qs_blur_0_v2.png`).
+  * **Lote 2 en vivo (`sb_enabled=true`, `X6855`, `PID 8332`):** chips `Alarma`/`Ubicación`, `Ocultar 4G/5G y VoLTE` (`VoLTE` se conserva en header QS según diseño), `Margen lateral 8 dp` y `Escala de iconos 110 %` verificados en barra superior, QS (`Claro` intacto) y pantalla de bloqueo sin recortes ni saltos (`b23_lote2_top_scaled.png`, `b23_lote2_qs_scaled.png`, `b23_lote2_lockscreen.png`), restaurado a `0 dp / 100 %` y `OFF`.
+  * Respaldos en `C:\Users\elkin\Documents\backups\BlurUI_pre_i18n\`, `BlurUI_pre_cc_redesign\`, `sysui_dump_X6855.txt` y `TranSystemUI_X6855.apk`.
+* **Verificaciones ADB `iOS Status Bar` (Infinix X6855 / Android 16 / API 36, `2026-12-25`, `SystemUI PID 3615`):**
+  * `0` `NoSuchMethodError`, `0` `FAIL[`, `0` `FATAL`/`Exception`/`VerifyError`.
+  * `iOS Puro` (`iOS 27`): barra superior y Centro de Control (QS) con señal y Wi-Fi brillantes (`rgb(255,255,255)`), batería verde sólida con `%` legible sin rayo ni `%` duplicado, `KB/S` oculto arriba y visible en QS, Bluetooth oculto cuando está desconectado, reloj SF Pro.
+  * `iOS 26`: modos `Sin %`, `Al lado` y `Dentro` validados en barra superior y QS (un solo `%` en QS y sin rayo duplicado).
+  * Notificaciones colapsadas: `Nativas`, `Ocultas` y `Máx. 3` (con punto de desborde) validados en vivo.
+  * Resets locales: `Restablecer solo reloj` (`100 %`, `0`, `600`) y `Restablecer barra de estado` (`94 %`, `-2`, `600`, `sb_enabled` en `ON`) actualizan controles y etiquetas numéricas en pantalla sin `recreate()`.
 * **Verificaciones ADB (Infinix X6855 / Android 16 / API 36, `2026-12-20`):**
   * `0` crashes / `VerifyError` / errores SkSL.
   * Idiomas `hi`, `ru`, `zh-CN`, `ar` validados en `Studio` y `System` sin recortes y con BiDi correcto; diálogo de idioma al `88%` del ancho y centrado.

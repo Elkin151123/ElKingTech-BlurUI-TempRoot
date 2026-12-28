@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Resources;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -62,7 +63,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     private static final int TAG_VOL_BG_FADED = 0x7E10B203;
     private static final int TAG_QS_LAYOUT_LISTENER = 0x7E10B204;
     private static final int TAG_QS_BG_FADED = 0x7E10B205;
-    private static final String MODULE_VERSION = "2.2.0-beta.9";
+    private static final String MODULE_VERSION = "2.2.0-beta.24";
 
     private XSharedPreferences prefs;
     private long lastReloadAt = 0L;
@@ -79,7 +80,10 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     private volatile boolean qsMediaGlass = true;
     private volatile boolean volumeGlass = true;
     private volatile boolean notifGlass = true;
+    private volatile int notifOpacityPct = BlurPrefs.DEF_NOTIF_OPACITY_PCT;
     private volatile boolean clearPanelBg = false;
+    private volatile int clearPanelBlurPct = BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT;
+    private volatile int clearPanelDimPct = BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT;
     private volatile boolean liveShadeBlurActive = false;
     private volatile int lastShadeLiveBlurPx = -1;
     private static final ThreadLocal<Paint> clearNotifPlatePaint = new ThreadLocal<Paint>() {
@@ -92,6 +96,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     };
     private volatile boolean iosMultiPageCc = true;
     private volatile boolean iosExpandedMenus = true;
+    private volatile boolean sbEnabled = BlurPrefs.DEF_SB_ENABLED;
     private volatile boolean langEs = true;
 
     private volatile int glassStyle = BlurPrefs.DEF_GLASS_STYLE;
@@ -213,6 +218,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
         if (isSystemUi) {
             hookSystemUiBlur(cl, hasTranModernUi, hasTranModernBlur);
             hookSystemUiLiquidGlass(cl, hasTranModernUi, hasTranDepthController, hasTranGlassShadow);
+            if (sbEnabled) {
+                StatusBarHook.install(cl, prefs, sigCache);
+            }
         } else {
             // Nunca enganchar Dialog/Activity dentro de SystemUI para evitar congelamientos
             // o cierres de SystemUI en PiP/Volumen sobre XOS 13-16 y HiOS.
@@ -243,9 +251,16 @@ public class BlurMainHook implements IXposedHookLoadPackage {
             qsMediaGlass = prefs.getBoolean(BlurPrefs.KEY_QS_MEDIA_GLASS, legacySysUi);
             volumeGlass = prefs.getBoolean(BlurPrefs.KEY_VOLUME_GLASS, legacySysUi);
             notifGlass = prefs.getBoolean(BlurPrefs.KEY_NOTIF_GLASS, legacySysUi);
+            notifOpacityPct = clampInt(
+                    prefs.getInt(BlurPrefs.KEY_NOTIF_OPACITY_PCT, BlurPrefs.DEF_NOTIF_OPACITY_PCT), 0, 100);
             clearPanelBg = prefs.getBoolean(BlurPrefs.KEY_CLEAR_PANEL_BG, false);
+            clearPanelBlurPct = clampInt(
+                    prefs.getInt(BlurPrefs.KEY_CLEAR_PANEL_BLUR_PCT, BlurPrefs.DEF_CLEAR_PANEL_BLUR_PCT), 0, 100);
+            clearPanelDimPct = clampInt(
+                    prefs.getInt(BlurPrefs.KEY_CLEAR_PANEL_DIM_PCT, BlurPrefs.DEF_CLEAR_PANEL_DIM_PCT), 0, 60);
             iosMultiPageCc = prefs.getBoolean(BlurPrefs.KEY_IOS_MULTIPAGE_CC, true);
             iosExpandedMenus = prefs.getBoolean(BlurPrefs.KEY_IOS_EXPANDED_MENUS, true);
+            sbEnabled = prefs.getBoolean(BlurPrefs.KEY_SB_ENABLED, BlurPrefs.DEF_SB_ENABLED);
             langEs = prefs.getBoolean(BlurPrefs.KEY_LANG_ES,
                     "es".equalsIgnoreCase(Locale.getDefault().getLanguage()));
 
@@ -369,8 +384,16 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 if (!enabled || param.args == null) return;
                                 if (param.args.length >= 2 && param.args[1] instanceof Integer) {
                                     if (clearPanelBg) {
-                                        param.args[1] = 0;
-                                        liveShadeBlurActive = false;
+                                        if (clearPanelBlurPct == 0) {
+                                            param.args[1] = 0;
+                                            liveShadeBlurActive = false;
+                                        } else {
+                                            int orig = (Integer) param.args[1];
+                                            int base = (orig > 0) ? Math.max(orig, Math.min(180, blurRadius * 2)) : 0;
+                                            int scaled = (base > 0) ? Math.max(4, Math.round(base * (clearPanelBlurPct / 100f))) : 0;
+                                            param.args[1] = scaled;
+                                            liveShadeBlurActive = (scaled > 0);
+                                        }
                                     } else {
                                         int orig = (Integer) param.args[1];
                                         if (orig > 0) {
@@ -394,7 +417,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             try {
                                 reloadPrefs(false);
                                 if (!enabled) return;
-                                if (clearPanelBg) {
+                                if (clearPanelBg && clearPanelBlurPct == 0) {
                                     param.setResult(0f);
                                     return;
                                 }
@@ -433,8 +456,12 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             reloadPrefs(false);
                             if (!enabled) return;
                             if (clearPanelBg) {
-                                param.setResult(Boolean.FALSE);
-                                liveShadeBlurActive = false;
+                                if (clearPanelBlurPct == 0) {
+                                    param.setResult(Boolean.FALSE);
+                                    liveShadeBlurActive = false;
+                                } else if (unlockApi) {
+                                    param.setResult(Boolean.TRUE);
+                                }
                             } else if (unlockApi) {
                                 param.setResult(Boolean.TRUE);
                             }
@@ -458,9 +485,19 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 return;
                             }
                             if (clearPanelBg) {
-                                param.args[0] = 0f;
-                                liveShadeBlurActive = false;
-                                applyLiveBlurToShadeRoot(param.thisObject, 0);
+                                float clearBlurScale = clearPanelBlurPct / 100f;
+                                float ratio = Math.max(0f, Math.min(1f, ((Number) param.args[0]).floatValue()));
+                                if (clearPanelBlurPct == 0) {
+                                    param.args[0] = 0f;
+                                    liveShadeBlurActive = false;
+                                    applyLiveBlurToShadeRoot(param.thisObject, 0);
+                                } else {
+                                    // Mantener param.args[0] intacto para que XOS active su pipeline de blur
+                                    int liveRadius = (ratio > 0.01f)
+                                            ? Math.min(180, Math.round(ratio * clearBlurScale * blurRadius * 2.4f))
+                                            : 0;
+                                    applyLiveBlurToShadeRoot(param.thisObject, liveRadius);
+                                }
                                 return;
                             }
                             float ratio = Math.max(0f, Math.min(1f, ((Number) param.args[0]).floatValue()));
@@ -524,7 +561,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
                                 reloadPrefs(false);
-                                if (enabled && clearPanelBg) {
+                                if (enabled && clearPanelBg && clearPanelBlurPct == 0) {
                                     param.setResult(Boolean.FALSE);
                                 }
                             } catch (Throwable ignored) {}
@@ -532,15 +569,17 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     });
                 } catch (Throwable ignored) {}
 
-                XC_MethodHook clearPanelBlurHook = new XC_MethodHook() {
+                XC_MethodHook clearPanelZeroOnlyHook = new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         try {
                             reloadPrefs(false);
-                            if (!enabled || !clearPanelBg || param.args == null) return;
+                            if (!enabled || !clearPanelBg || clearPanelBlurPct > 0 || param.args == null) return;
                             for (int i = 0; i < param.args.length; i++) {
                                 if (param.args[i] instanceof Boolean) {
                                     param.args[i] = Boolean.FALSE;
+                                } else if (param.args[i] instanceof Integer) {
+                                    param.args[i] = 0;
                                 } else if (param.args[i] instanceof Number) {
                                     param.args[i] = 0f;
                                 }
@@ -548,11 +587,45 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         } catch (Throwable ignored) {}
                     }
                 };
-                for (String m : new String[]{"enableEffectBlur", "updateBlurRadius", "updateEffectBlurRadius"}) {
+                for (String m : new String[]{"enableEffectBlur", "updateBlurRadius"}) {
                     try {
-                        XposedBridge.hookAllMethods(depthCtrl, m, clearPanelBlurHook);
+                        XposedBridge.hookAllMethods(depthCtrl, m, clearPanelZeroOnlyHook);
                     } catch (Throwable ignored) {}
                 }
+
+                // Escalar el radio final UNA SOLA VEZ en updateEffectBlurRadius
+                try {
+                    XposedBridge.hookAllMethods(depthCtrl, "updateEffectBlurRadius", new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                reloadPrefs(false);
+                                if (!enabled || !clearPanelBg || param.args == null) return;
+                                float clearBlurScale = clearPanelBlurPct / 100f;
+                                for (int i = 0; i < param.args.length; i++) {
+                                    if (param.args[i] instanceof Boolean) {
+                                        if (clearPanelBlurPct == 0) {
+                                            param.args[i] = Boolean.FALSE;
+                                        }
+                                    } else if (param.args[i] instanceof Number) {
+                                        float orig = ((Number) param.args[i]).floatValue();
+                                        if (clearPanelBlurPct == 0) {
+                                            param.args[i] = 0f;
+                                        } else {
+                                            float scaled = (orig > 0.5f) ? Math.max(4f, orig * clearBlurScale) : 0f;
+                                            param.args[i] = scaled;
+                                            if (orig > 0.5f) {
+                                                ElKingDiagLogger.logHookResult("ClearPanelBlur_Path", true,
+                                                        "TranDepthController.updateEffectBlurRadius pct=" + clearPanelBlurPct
+                                                                + " orig=" + Math.round(orig) + " scaled=" + Math.round(scaled));
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
 
@@ -571,12 +644,30 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 reloadPrefs(false);
                                 if (!enabled) return;
                                 if (clearPanelBg) {
-                                    if (param.args != null && param.args.length >= 1 && param.args[0] instanceof Number) {
-                                        param.args[0] = 0f;
+                                    float clearBlurScale = clearPanelBlurPct / 100f;
+                                    float ratio = (param.args != null && param.args.length >= 1
+                                            && param.args[0] instanceof Number)
+                                            ? Math.max(0f, Math.min(1f, ((Number) param.args[0]).floatValue()))
+                                            : 0f;
+                                    if (clearPanelBlurPct == 0) {
+                                        if (param.args != null && param.args.length >= 1 && param.args[0] instanceof Number) {
+                                            param.args[0] = 0f;
+                                        }
+                                        liveShadeBlurActive = false;
+                                        applyLiveBlurFromStaticCtrl(param.thisObject, 0);
+                                        syncStaticBlurViewAlpha(param.thisObject, true);
+                                    } else {
+                                        // Dejar ratio 0..1 intacto: el radio EGL real ya se escala en EglTextureView.blurBitmapInner
+                                        int liveRadius = (ratio > 0.01f)
+                                                ? Math.min(180, Math.round(ratio * clearBlurScale * blurRadius * 2.4f))
+                                                : 0;
+                                        applyLiveBlurFromStaticCtrl(param.thisObject, liveRadius);
+                                        syncStaticBlurViewAlpha(param.thisObject, false);
+                                        if (ratio > 0.01f) {
+                                            ElKingDiagLogger.logHookResult("ClearPanelBlur_StaticPath", true,
+                                                    "doStaticBlurAlpha pct=" + clearPanelBlurPct);
+                                        }
                                     }
-                                    liveShadeBlurActive = false;
-                                    applyLiveBlurFromStaticCtrl(param.thisObject, 0);
-                                    syncStaticBlurViewAlpha(param.thisObject, true);
                                 } else {
                                     float ratio = (param.args != null && param.args.length >= 1
                                             && param.args[0] instanceof Number)
@@ -601,15 +692,20 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 reloadPrefs(false);
                                 if (!enabled) return;
                                 if (clearPanelBg) {
-                                    if (param.args != null) {
-                                        if (param.args.length >= 1 && param.args[0] instanceof Number) {
-                                            param.args[0] = 0f;
+                                    if (clearPanelBlurPct == 0) {
+                                        if (param.args != null) {
+                                            if (param.args.length >= 1 && param.args[0] instanceof Number) {
+                                                param.args[0] = 0f;
+                                            }
+                                            if (param.args.length >= 2 && param.args[1] instanceof Boolean) {
+                                                param.args[1] = Boolean.FALSE;
+                                            }
                                         }
-                                        if (param.args.length >= 2 && param.args[1] instanceof Boolean) {
-                                            param.args[1] = Boolean.FALSE;
-                                        }
+                                        syncStaticBlurViewAlpha(param.thisObject, true);
+                                    } else {
+                                        // Evitar doble escalado con doStaticBlurAlpha
+                                        syncStaticBlurViewAlpha(param.thisObject, false);
                                     }
-                                    syncStaticBlurViewAlpha(param.thisObject, true);
                                 } else {
                                     syncStaticBlurViewAlpha(param.thisObject, false);
                                 }
@@ -626,10 +722,14 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 reloadPrefs(false);
                                 if (!enabled) return;
                                 if (clearPanelBg) {
-                                    if (param.args != null && param.args.length >= 1 && param.args[0] instanceof Boolean) {
-                                        param.args[0] = Boolean.FALSE;
+                                    if (clearPanelBlurPct == 0) {
+                                        if (param.args != null && param.args.length >= 1 && param.args[0] instanceof Boolean) {
+                                            param.args[0] = Boolean.FALSE;
+                                        }
+                                        syncStaticBlurViewAlpha(param.thisObject, true);
+                                    } else {
+                                        syncStaticBlurViewAlpha(param.thisObject, false);
                                     }
-                                    syncStaticBlurViewAlpha(param.thisObject, true);
                                 } else {
                                     syncStaticBlurViewAlpha(param.thisObject, false);
                                 }
@@ -646,8 +746,22 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 reloadPrefs(false);
                                 if (!enabled) return;
                                 if (clearPanelBg) {
-                                    liveShadeBlurActive = false;
-                                    applyLiveBlurFromStaticCtrl(param.thisObject, 0);
+                                    if (clearPanelBlurPct == 0) {
+                                        liveShadeBlurActive = false;
+                                        applyLiveBlurFromStaticCtrl(param.thisObject, 0);
+                                    } else {
+                                        boolean expanded = (param.args != null && param.args.length >= 1
+                                                && param.args[0] instanceof Number
+                                                && ((Number) param.args[0]).floatValue() > 0.01f);
+                                        if (!expanded) {
+                                            View bv = getFieldTyped(param.thisObject, "mBlurView", View.class);
+                                            expanded = (bv != null && bv.getAlpha() > 0.02f);
+                                        }
+                                        int liveRadius = expanded
+                                                ? Math.min(180, Math.round(blurRadius * 2.4f * (clearPanelBlurPct / 100f)))
+                                                : 0;
+                                        applyLiveBlurFromStaticCtrl(param.thisObject, liveRadius);
+                                    }
                                 } else {
                                     boolean expanded = (param.args != null && param.args.length >= 1
                                             && param.args[0] instanceof Number
@@ -661,7 +775,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                             : 0;
                                     applyLiveBlurFromStaticCtrl(param.thisObject, liveRadius);
                                 }
-                                syncStaticBlurViewAlpha(param.thisObject, clearPanelBg);
+                                syncStaticBlurViewAlpha(param.thisObject, clearPanelBg && clearPanelBlurPct == 0);
                             } catch (Throwable ignored) {}
                         }
                     });
@@ -678,7 +792,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
                                 reloadPrefs(false);
-                                if (enabled && clearPanelBg) {
+                                if (enabled && clearPanelBg && clearPanelBlurPct == 0) {
                                     param.setResult(Boolean.FALSE);
                                 }
                             } catch (Throwable ignored) {}
@@ -686,24 +800,100 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     });
                 } catch (Throwable ignored) {}
 
-                XC_MethodHook skipStaticEnable = new XC_MethodHook() {
+                try {
+                    XposedBridge.hookAllMethods(sbhCls, "enableBlur", new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                reloadPrefs(false);
+                                if (enabled && clearPanelBg && clearPanelBlurPct == 0) {
+                                    param.setResult(null);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                } catch (Throwable ignored) {}
+
+                try {
+                    XposedBridge.hookAllMethods(sbhCls, "enableTranssionBlur", new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                reloadPrefs(false);
+                                if (!enabled) return;
+                                if (clearPanelBg && clearPanelBlurPct == 0) {
+                                    param.setResult(null);
+                                    return;
+                                }
+                                if (param.args != null && param.args.length >= 1 && param.args[0] instanceof View) {
+                                    View pbv = (View) param.args[0];
+                                    if (pbv.getVisibility() != View.VISIBLE) {
+                                        pbv.setVisibility(View.VISIBLE);
+                                    }
+                                    View tv = getFieldTyped(pbv, "textureView", View.class);
+                                    if (tv != null && tv.getVisibility() != View.VISIBLE) {
+                                        tv.setVisibility(View.VISIBLE);
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+
+        // Hook EGL real de XOS 16.3 (BlurTextureView / EglTextureView): escala el radio 200.0f y asegura visibilidad
+        try {
+            Class<?> eglTvCls = XposedHelpers.findClassIfExists(
+                    "com.transsion.widgetsblur.staticblur.egl.base.EglTextureView", cl);
+            if (eglTvCls != null) {
+                XposedBridge.hookAllMethods(eglTvCls, "blurBitmapInner", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         try {
                             reloadPrefs(false);
-                            if (enabled && clearPanelBg) {
+                            if (!enabled || !clearPanelBg || param.args == null) return;
+                            if (clearPanelBlurPct == 0) {
                                 param.setResult(null);
+                                return;
+                            }
+                            if (param.thisObject instanceof View) {
+                                View tv = (View) param.thisObject;
+                                if (tv.getVisibility() != View.VISIBLE) {
+                                    tv.setVisibility(View.VISIBLE);
+                                }
+                            }
+                            for (int i = 0; i < param.args.length; i++) {
+                                if (param.args[i] instanceof Number) {
+                                    float orig = ((Number) param.args[i]).floatValue();
+                                    float scaled = Math.max(8f, orig * (clearPanelBlurPct / 100f));
+                                    param.args[i] = scaled;
+                                    try {
+                                        Class<?> c = param.thisObject.getClass();
+                                        while (c != null) {
+                                            try {
+                                                Field f = c.getDeclaredField("mMultiDrawRadius");
+                                                f.setAccessible(true);
+                                                f.setFloat(param.thisObject, scaled);
+                                                break;
+                                            } catch (NoSuchFieldException nf) {
+                                                c = c.getSuperclass();
+                                            }
+                                        }
+                                    } catch (Throwable ignored) {}
+                                    ElKingDiagLogger.logHookResult("ClearPanelBlur_EGL", true,
+                                            "EglTextureView.blurBitmapInner pct=" + clearPanelBlurPct
+                                                    + " orig=" + Math.round(orig) + " scaled=" + Math.round(scaled));
+                                    break;
+                                }
                             }
                         } catch (Throwable ignored) {}
                     }
-                };
-                for (String m : new String[]{"enableBlur", "enableTranssionBlur"}) {
-                    try {
-                        XposedBridge.hookAllMethods(sbhCls, m, skipStaticEnable);
-                    } catch (Throwable ignored) {}
-                }
+                });
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            ElKingDiagLogger.logFailureOnce("hook_egl_blur_tv", "EglTextureView.blurBitmapInner", t);
+        }
 
         try {
             Class<?> pbvCls = XposedHelpers.findClassIfExists("com.transsion.systemui.widget.PanelBlurView", cl);
@@ -716,10 +906,18 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             if (!enabled || !(param.thisObject instanceof View)) return;
                             View v = (View) param.thisObject;
                             if (clearPanelBg) {
-                                if (v.getAlpha() != 0f) {
-                                    v.setAlpha(0f);
+                                if (clearPanelBlurPct == 0) {
+                                    if (v.getAlpha() != 0f) {
+                                        v.setAlpha(0f);
+                                    }
+                                    param.setResult(null);
+                                } else {
+                                    // Dejar alpha íntegro para blur EGL progresivo; solo restaurar textureView si quedó oculta
+                                    View tv = getFieldTyped(v, "textureView", View.class);
+                                    if (tv != null && tv.getVisibility() != View.VISIBLE) {
+                                        tv.setVisibility(View.VISIBLE);
+                                    }
                                 }
-                                param.setResult(null);
                             } else if (v.getAlpha() == 0f) {
                                 v.setAlpha(1f);
                             }
@@ -736,6 +934,31 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                 Class<?> ureCls = XposedHelpers.findClassIfExists(ureClsName, cl);
                 if (ureCls == null) continue;
                 try {
+                    XposedBridge.hookAllMethods(ureCls, "enableLocalBlurRadius", new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                reloadPrefs(false);
+                                if (!enabled || !clearPanelBg || param.args == null) return;
+                                if (clearPanelBlurPct == 0) {
+                                    for (int i = 0; i < param.args.length; i++) {
+                                        if (param.args[i] instanceof Boolean) {
+                                            param.args[i] = Boolean.FALSE;
+                                        } else if (param.args[i] instanceof Number) {
+                                            param.args[i] = 0f;
+                                        }
+                                    }
+                                } else {
+                                    // Ya escalado en TranDepthController.updateEffectBlurRadius; solo registrar ruta
+                                    ElKingDiagLogger.logHookResult("ClearPanelBlur_LocalURE", true,
+                                            "enableLocalBlurRadius pct=" + clearPanelBlurPct);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                } catch (Throwable ignored) {}
+
+                try {
                     XposedBridge.hookAllMethods(ureCls, "enableGlobalBlurRadius", new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
@@ -743,7 +966,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                                 reloadPrefs(false);
                                 if (!enabled || !clearPanelBg || param.args == null) return;
                                 if (param.args.length >= 1 && param.args[0] instanceof Number) {
-                                    param.args[0] = 0f;
+                                    param.args[0] = (clearPanelBlurPct == 0)
+                                            ? 0f
+                                            : (((Number) param.args[0]).floatValue() * (clearPanelBlurPct / 100f));
                                 }
                             } catch (Throwable ignored) {}
                         }
@@ -757,11 +982,14 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             try {
                                 reloadPrefs(false);
                                 if (!enabled || !clearPanelBg || param.args == null) return;
+                                float clearBlurScale = clearPanelBlurPct / 100f;
                                 for (int i = 0; i < param.args.length; i++) {
                                     if (param.args[i] instanceof Boolean) {
-                                        param.args[i] = Boolean.FALSE;
+                                        if (clearPanelBlurPct == 0) param.args[i] = Boolean.FALSE;
                                     } else if (param.args[i] instanceof Number) {
-                                        param.args[i] = 0f;
+                                        param.args[i] = (clearPanelBlurPct == 0)
+                                                ? 0f
+                                                : (((Number) param.args[i]).floatValue() * clearBlurScale);
                                     }
                                 }
                             } catch (Throwable ignored) {}
@@ -781,7 +1009,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     protected void beforeHookedMethod(MethodHookParam param) {
                         try {
                             reloadPrefs(false);
-                            if (enabled && clearPanelBg && param.args != null
+                            if (enabled && clearPanelBg && clearPanelBlurPct == 0 && param.args != null
                                     && param.args.length >= 2 && param.args[1] instanceof Boolean) {
                                 param.args[1] = Boolean.FALSE;
                             }
@@ -804,7 +1032,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     protected void beforeHookedMethod(MethodHookParam param) {
                         try {
                             reloadPrefs(false);
-                            if (enabled && clearPanelBg) {
+                            if (enabled && clearPanelBg && clearPanelBlurPct == 0) {
                                 View blurTarget = getFieldTyped(param.thisObject, "mBlurView", View.class);
                                 if (blurTarget != null && blurTarget.getBackground() != null) {
                                     blurTarget.setBackground(null);
@@ -886,8 +1114,12 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     if (blurView.getAlpha() != 0f) {
                         blurView.setAlpha(0f);
                     }
-                } else if (blurView.getAlpha() == 0f) {
-                    blurView.setAlpha(1f);
+                } else if (clearPanelBg && clearPanelBlurPct > 0) {
+                    // Restaurar visibilidad de textureView si StaticBlurHelper.disableBlur la ocultó en 0%
+                    View tv = getFieldTyped(blurView, "textureView", View.class);
+                    if (tv != null && tv.getVisibility() != View.VISIBLE) {
+                        tv.setVisibility(View.VISIBLE);
+                    }
                 }
             }
         } catch (Throwable ignored) {}
@@ -905,7 +1137,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                             reloadPrefs(false);
                             if (!enabled || !clearPanelBg || param.args == null) return;
                             if (param.args.length >= 1 && param.args[0] instanceof Number) {
-                                param.args[0] = 0f;
+                                param.args[0] = (clearPanelBlurPct == 0)
+                                        ? 0f
+                                        : (((Number) param.args[0]).floatValue() * (clearPanelBlurPct / 100f));
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -937,8 +1171,9 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                         }
                         if (isBackdrop) {
                             float alpha = (Float) param.args[0];
-                            if (alpha > 0.06f) {
-                                param.args[0] = 0.06f;
+                            float maxDim = clearPanelDimPct / 100f;
+                            if (alpha > maxDim) {
+                                param.args[0] = maxDim;
                             }
                         }
                     } catch (Throwable ignored) {}
@@ -1085,6 +1320,16 @@ public class BlurMainHook implements IXposedHookLoadPackage {
                     "com.transsion.utils.LiquidGlassShadow", cl);
             if (liquidShadowCls != null) {
                 XposedBridge.hookAllMethods(liquidShadowCls, "draw", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            if (Boolean.TRUE.equals(inNotifDraw.get()) && enabled && notifGlass) {
+                                // Evita que XOS pinte su fondo gris fijo encima de las notificaciones
+                                param.setResult(null);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
@@ -2253,36 +2498,7 @@ public class BlurMainHook implements IXposedHookLoadPackage {
     }
 
     private int computeNotificationAlpha() {
-        int base;
-        if (clearPanelBg) {
-            // Con fondo transparente sin difuminar, eleva opacidad de cada tarjeta para garantizar legibilidad
-            if (glassStyle == BlurPrefs.STYLE_FROSTED) {
-                base = 178;
-            } else if (glassStyle == BlurPrefs.STYLE_AMOLED) {
-                base = 188;
-            } else if (glassStyle == BlurPrefs.STYLE_ELKING_TECH) {
-                base = 180;
-            } else if (glassStyle == BlurPrefs.STYLE_TRANSPARENT) {
-                base = 156;
-            } else {
-                base = 166;
-            }
-            int delta = Math.round(((shadowPct - 55) / 100f) * 24f);
-            return clampInt(base + delta, 144, 216);
-        }
-        if (glassStyle == BlurPrefs.STYLE_FROSTED) {
-            base = 72;
-        } else if (glassStyle == BlurPrefs.STYLE_AMOLED) {
-            base = 92;
-        } else if (glassStyle == BlurPrefs.STYLE_ELKING_TECH) {
-            base = 86;
-        } else if (glassStyle == BlurPrefs.STYLE_TRANSPARENT) {
-            base = 26;
-        } else {
-            base = 52;
-        }
-        int delta = Math.round(((shadowPct - 55) / 100f) * 20f);
-        return clampInt(base + delta, 20, 128);
+        return clampInt(Math.round((notifOpacityPct / 100f) * 140f), 0, 140);
     }
 
     private void drawNotificationGlass(View v, Canvas canvas) {
@@ -2321,13 +2537,23 @@ public class BlurMainHook implements IXposedHookLoadPackage {
 
         RectF rect = scratchRect.get();
         rect.set(0f, clipTop, w, bottom);
-        if (clearPanelBg) {
-            // Placa ahumada de alto contraste detrás del texto (el video queda nítido entre tarjetas)
-            Paint plate = clearNotifPlatePaint.get();
-            if (plate != null) {
+        // Placa de opacidad controlada por notif_opacity_pct (funciona con y sin Fondo claro)
+        Paint plate = clearNotifPlatePaint.get();
+        if (plate != null) {
+            float opFrac = notifOpacityPct / 100f;
+            int alpha;
+            if (clearPanelBg) {
+                float blurFrac = clearPanelBlurPct / 100f;
+                float dimFrac = clearPanelDimPct / 60f;
+                float soften = Math.min(1f, blurFrac * 0.65f + dimFrac * 0.35f);
+                alpha = clampInt(Math.round(opFrac * 238f * (1f - soften * 0.18f)), 0, 238);
+            } else {
+                alpha = clampInt(Math.round(opFrac * 232f), 0, 232);
+            }
+            if (alpha > 0) {
                 int plateColor = (glassStyle == BlurPrefs.STYLE_FROSTED)
-                        ? 0xC6ECF4FC
-                        : 0xB6080D18;
+                        ? Color.argb(alpha, 236, 244, 252)
+                        : Color.argb(alpha, 8, 13, 24);
                 plate.setColor(plateColor);
                 canvas.drawRoundRect(rect, radius, radius, plate);
             }
